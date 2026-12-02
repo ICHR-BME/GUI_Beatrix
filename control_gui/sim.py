@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 import random
 
+from .nav import STATE_CODE, NavParams, PathFollower
 from .robot import RobotGeometry
 
 # Pista de prueba (m): rectángulo de 4 x 3 m con tres cajas.
@@ -51,9 +52,24 @@ def make_walls(boxes) -> list:
     return _box(0.0, 0.0, ARENA_W, ARENA_H) + [seg for b in boxes for seg in _box(*b)]
 
 
+# Contorno real del robot (m, marco del robot): de la punta de las ruedas delanteras
+# a la cola, con el ancho de las ruedas. Las colisiones se revisan en estos puntos.
+_F, _B, _H = 0.052, -0.254, 0.108
+PERIM = ([(_F, -_H + 2 * _H * k / 6) for k in range(7)] + [(_B, -_H + 2 * _H * k / 6) for k in range(7)]
+         + [(_B + (_F - _B) * k / 8, _H) for k in range(1, 8)] + [(_B + (_F - _B) * k / 8, -_H) for k in range(1, 8)])
+
 DEFAULT_SEED = 7
 BOXES = make_track(DEFAULT_SEED)
 WALLS = make_walls(BOXES)
+
+
+def sonar(x, y, ang, walls, half_deg=12.0, rays=5, max_d=4.0):
+    """HC-SR04: devuelve el eco más cercano dentro de su cono (≈ ±15°)."""
+    best = max_d
+    for k in range(rays):
+        a = ang + math.radians(-half_deg + 2 * half_deg * k / (rays - 1))
+        best = min(best, ray_cast(x, y, a, walls, max_d))
+    return best
 
 
 def ray_cast(x, y, ang, walls, max_d=4.0):
@@ -104,6 +120,11 @@ class DemoPlant:
         self.r_loops = 1
         self.events: list[str] = []
         self.pins: dict[str, str] = {}
+        self.path: list[tuple[float, float]] = []
+        self.nav: PathFollower | None = None
+        self.nav_origin = (0.0, 0.0, 0.0)
+        self._nav_last = None
+        self._nav_t = 0.0
         self.set_track(DEFAULT_SEED)
 
     def set_track(self, seed) -> None:
@@ -134,6 +155,7 @@ class DemoPlant:
             if c == "S":
                 self.v = self.w = 0.0
                 self.integ = 0.0
+                self._nav_stop(False)
                 if self.r_run:
                     self.r_run = False
                     self.events.append("QE")
@@ -147,6 +169,30 @@ class DemoPlant:
             if c == "Z":
                 self.enc_l = self.enc_r = 0.0
                 return "OK zero"
+            if c == "W" and len(parts) >= 2:
+                sub = parts[1].upper()
+                if sub == "C":
+                    self.path.clear()
+                    self._nav_stop(False)
+                    return "OK ruta borrada"
+                if sub == "A" and len(parts) >= 4:
+                    if len(self.path) >= 200:
+                        return "ERR ruta llena (200)"
+                    self.path.append((float(parts[2]) / 1000, float(parts[3]) / 1000))
+                    return None
+                if sub == "R":
+                    if len(self.path) < 2:
+                        return "ERR ruta vacia"
+                    v = float(parts[2]) if len(parts) >= 3 else 0.5
+                    self.nav_origin = (self.px, self.py, self.pth)
+                    self.nav = PathFollower(self.path, self.geom.v_max, self.geom.w_max,
+                                            NavParams(v_cruise=v, d_stop=self.params["d_stop"],
+                                                      d_slow=self.params["d_slow"]))
+                    self._nav_last = None
+                    return f"OK ruta {len(self.path)} puntos v={v:g}"
+                if sub == "X":
+                    self._nav_stop(False)
+                    return "OK ruta abortada"
             if c == "SIM" and len(parts) >= 3 and parts[1].upper() == "TRACK":
                 self.set_track(int(float(parts[2])))
                 self.enc_l = self.enc_r = 0.0
@@ -186,12 +232,37 @@ class DemoPlant:
         for sp in self.geom.sensors:
             sx = self.px + c * sp.x - s * sp.y
             sy = self.py + s * sp.x + c * sp.y
-            d = ray_cast(sx, sy, self.pth + math.radians(sp.angle_deg), self.walls)
+            d = sonar(sx, sy, self.pth + math.radians(sp.angle_deg), self.walls)
             d = d * 100 + random.gauss(0, 0.4)
             out.append(min(400.0, max(2.0, d)))
         return out
 
+    def _nav_stop(self, arrived: bool) -> None:
+        if self.nav is not None:
+            self.events.append(f"WE,{1 if arrived else 0}")
+        self.nav = None
+
+    def _nav_cmd(self, dt: float) -> tuple[float, float]:
+        ox, oy, oth = self.nav_origin
+        c, s = math.cos(-oth), math.sin(-oth)
+        x = c * (self.px - ox) - s * (self.py - oy)
+        y = s * (self.px - ox) + c * (self.py - oy)
+        v, w = self.nav.step(x, y, self.pth - oth, self.distances(), dt)
+        code = STATE_CODE[self.nav.state]
+        self._nav_t += dt
+        key = (self.nav.idx, code)
+        if key != self._nav_last and (self._nav_t > 0.2 or (self._nav_last and code != self._nav_last[1])):
+            self.events.append(f"WS,{self.nav.idx},{code}")
+            self._nav_last = key
+            self._nav_t = 0.0
+        if self.nav.state in ("done", "blocked"):
+            self._nav_stop(self.nav.state == "done")
+            return 0.0, 0.0
+        return v, w
+
     def _drive_cmd(self, dt: float) -> tuple[float, float]:
+        if self.nav is not None:
+            return self._nav_cmd(dt)
         if self.r_run and self.params.get("r_safe", 0) and self.mode != 0:
             fl, fr = self.distances()[:2]
             if min(fl, fr) < self.params["d_stop"]:  # obstáculo: la rutina espera
@@ -299,18 +370,17 @@ class DemoPlant:
             u = v
         return r, y_meas, u
 
-    BODY_R = 0.15  # el chasis se aproxima con un círculo centrado en el cuerpo
-
     def _clearance(self, x, y, th) -> float:
-        g = self.geom
-        cxb = (g.body_front + g.body_back) / 2
-        bx, by = x + math.cos(th) * cxb, y + math.sin(th) * cxb
-        d = min(ARENA_W / 2 - abs(bx), ARENA_H / 2 - abs(by))
-        for cx, cy, w, h in self.boxes:
-            dx = max(abs(bx - cx) - w / 2, 0.0)
-            dy = max(abs(by - cy) - h / 2, 0.0)
-            d = min(d, math.hypot(dx, dy) if (dx or dy) else -min(w / 2 - abs(bx - cx), h / 2 - abs(by - cy)))
-        return d - self.BODY_R
+        c, s = math.cos(th), math.sin(th)
+        d = 9.0
+        for px, py in PERIM:
+            wx, wy = x + c * px - s * py, y + s * px + c * py
+            d = min(d, ARENA_W / 2 - abs(wx), ARENA_H / 2 - abs(wy))
+            for cx, cy, w, h in self.boxes:
+                dx = abs(wx - cx) - w / 2
+                dy = abs(wy - cy) - h / 2
+                d = min(d, math.hypot(max(dx, 0.0), max(dy, 0.0)) if (dx > 0 or dy > 0) else max(dx, dy))
+        return d
 
     def _free(self, x, y, th) -> bool:
         return self._clearance(x, y, th) >= 0

@@ -1,43 +1,45 @@
-"""Tema oscuro de ORION (app kit, src/lib/apps/ui/orionApp.css, data-theme="dark").
+"""Tema oscuro de ORION.
 
-Grises zinc, bordes finos, tarjetas de 12 px sin borde sobre fondo "subtle",
-píldoras para pestañas, estados y selectores. Escala tipográfica del kit:
-18 px título · 20 px lectura KPI · 13 px texto · 12 px meta.
+Colores: "Neutral Graphite" de ORION Edu Platform (src/styles/theme-dark.css):
+3 niveles de fondo (#141414 / #202020 / #272727), texto al 90/72/52 %, bordes
+grises tenues y acento gris claro.
+Forma: app kit de ORION x FrED (src/lib/apps/ui/orionApp.css): tarjetas de 12 px
+sin borde, píldoras para pestañas, estados y selectores; escala 18/20/13/12 px.
 """
 import os as _os
 
 _HERE = _os.path.dirname(__file__)
 
-# ---- tokens del kit (oscuro)
-BG_BASE = "#18181b"      # --oa-surface: fondo de la app
-BG_SURFACE = "#1f1f23"   # --oa-subtle: tarjetas, escenario, gráficas
-BG_ELEVATED = "#27272a"  # --oa-hover
-BORDER = "#2e2e33"       # --oa-border
-BORDER_SOFT = "#26262b"
-TEXT = "#f4f4f5"         # --oa-text
-MUTED = "#a1a1aa"        # --oa-muted
-FAINT = "#71717a"        # --oa-faint
+# ---- tokens grafito (theme-dark.css de ORION)
+BG_BASE = "#141414"      # --bg-base / --bg-chrome
+BG_SURFACE = "#202020"   # --bg-surface: tarjetas, escenario, gráficas
+BG_ELEVATED = "#272727"  # --bg-elevated
+BORDER = "#303030"       # --border-base (rgba(180,180,180,.17) sobre #141414)
+BORDER_SOFT = "#2a2a2a"  # --border-soft
+TEXT = "#e6e6e6"         # --text-primary
+MUTED = "#adadad"        # --text-secondary (72 %)
+FAINT = "#818181"        # --text-muted (52 %)
 OK = "#4ade80"
-WARN = "#fbbf24"
+WARN = "#d4a070"
 ERR = "#f87171"
-ACCENT = "#60a5fa"
-SELECTED = "rgba(255,255,255,0.09)"
-HOVER = BG_ELEVATED
+ACCENT = "#cbcbcb"       # --accent (gris claro)
+SELECTED = "rgba(180,180,180,0.09)"  # --active-overlay
+HOVER = "#232323"        # --hover-overlay
 
 # alias usados en el resto del código
 TEXT_2 = MUTED
 TEXT_MUTED = MUTED
 TEXT_DIM = FAINT
-H_TEXT_2 = "#c4c4cc"
+H_TEXT_2 = "#c8c8c8"
 H_MUTED = MUTED
 H_DIM = FAINT
 ACCENT_FG = BG_BASE
 
-# ---- curvas (paleta de FrED en oscuro)
-C_REF = "#d4d4d8"   # referencia: gris claro punteada
-C_Y = "#60a5fa"     # salida: azul (acento)
-C_U = "#fb923c"     # entrada: naranja
-C_E = "#a78bfa"     # error / rutina: violeta
+# ---- curvas (paleta de código de ORION)
+C_REF = "#cbcbcb"   # referencia: gris claro punteada
+C_Y = "#7da8e0"     # salida: azul
+C_U = "#d4a070"     # entrada: ámbar
+C_E = "#c4a0e8"     # error / rutina: violeta
 
 FONT = '"Inter Variable", "Inter", "Segoe UI", -apple-system, "Helvetica Neue", Arial, sans-serif'
 MONO = '"JetBrains Mono", "Cascadia Mono", Consolas, "Menlo", monospace'
@@ -74,7 +76,7 @@ QLabel#recPill {{ background: rgba(248,113,113,0.14); color: {ERR}; border-radiu
                   min-height: 22px; max-height: 22px; font-weight: 500; font-size: 12px; }}
 QLabel#playPill {{ background: rgba(74,222,128,0.12); color: {OK}; border-radius: 11px; padding: 0 10px;
                    min-height: 22px; max-height: 22px; font-weight: 500; font-size: 12px; }}
-QLabel#warnPill {{ background: rgba(251,191,36,0.13); color: {WARN}; border-radius: 11px; padding: 0 10px;
+QLabel#warnPill {{ background: rgba(212,160,112,0.14); color: {WARN}; border-radius: 11px; padding: 0 10px;
                    min-height: 22px; max-height: 22px; font-weight: 500; font-size: 12px; }}
 
 /* ---------- columna de detalle */
@@ -107,10 +109,10 @@ QLabel#chip {{ background: {BG_BASE}; border: 1px solid {BORDER}; border-radius:
 QPushButton {{ background: {BG_BASE}; border: 1px solid {BORDER}; border-radius: 15px; padding: 5px 14px;
                min-height: 18px; color: {TEXT}; }}
 QPushButton:hover {{ background: {HOVER}; }}
-QPushButton:pressed {{ background: #303036; }}
+QPushButton:pressed {{ background: #2c2c2c; }}
 QPushButton:disabled {{ color: {FAINT}; border-color: {BORDER_SOFT}; }}
 QPushButton#primary {{ background: {TEXT}; color: {BG_BASE}; border-color: {TEXT}; font-weight: 500; }}
-QPushButton#primary:hover {{ background: #d4d4d8; border-color: #d4d4d8; }}
+QPushButton#primary:hover {{ background: #a8a8a8; border-color: #a8a8a8; }}
 QPushButton#primary:disabled {{ background: {BG_ELEVATED}; color: {FAINT}; border-color: {BG_ELEVATED}; }}
 QPushButton#ghost {{ background: transparent; border: none; border-radius: 8px; color: {MUTED}; padding: 5px 10px; }}
 QPushButton#ghost:hover {{ background: {HOVER}; color: {TEXT}; }}
@@ -137,9 +139,9 @@ QPushButton#seg:checked {{ background: {BG_BASE}; color: {TEXT}; }}
 /* ---------- entradas */
 QComboBox, QDoubleSpinBox, QSpinBox, QLineEdit {{
     background: {BG_BASE}; border: 1px solid {BORDER}; border-radius: 8px; padding: 4px 8px; min-height: 20px;
-    selection-background-color: rgba(96,165,250,0.35);
+    selection-background-color: rgba(203,203,203,0.25);
 }}
-QComboBox:hover, QDoubleSpinBox:hover, QSpinBox:hover, QLineEdit:hover {{ border-color: #3f3f46; }}
+QComboBox:hover, QDoubleSpinBox:hover, QSpinBox:hover, QLineEdit:hover {{ border-color: #3a3a3a; }}
 QComboBox:focus, QDoubleSpinBox:focus, QSpinBox:focus, QLineEdit:focus {{ border-color: {FAINT}; }}
 QComboBox::drop-down {{ border: none; width: 22px; }}
 QComboBox::down-arrow {{ image: url({_CHEV}); width: 12px; height: 12px; }}
@@ -153,12 +155,15 @@ QSlider::handle:horizontal {{ background: {TEXT}; width: 14px; height: 14px; mar
 
 QCheckBox {{ color: {MUTED}; spacing: 7px; }}
 QCheckBox:hover {{ color: {TEXT}; }}
-QCheckBox::indicator {{ width: 14px; height: 14px; border: 1px solid #3f3f46; border-radius: 4px; background: {BG_BASE}; }}
+QCheckBox::indicator {{ width: 14px; height: 14px; border: 1px solid #3a3a3a; border-radius: 4px; background: {BG_BASE}; }}
 QCheckBox::indicator:checked {{ background: {TEXT}; border-color: {TEXT}; image: url({_CHECK}); }}
+QCheckBox:disabled {{ color: {FAINT}; }}
+QCheckBox::indicator:disabled {{ border-color: {BORDER}; }}
+QCheckBox::indicator:checked:disabled {{ background: {FAINT}; border-color: {FAINT}; }}
 
 /* ---------- tablas y listas */
 QTableWidget, QListWidget {{ background: transparent; border: none; gridline-color: {BORDER_SOFT};
-    alternate-background-color: rgba(255,255,255,0.018); selection-background-color: {SELECTED};
+    alternate-background-color: rgba(180,180,180,0.025); selection-background-color: {SELECTED};
     selection-color: {TEXT}; outline: none; }}
 QListWidget::item {{ padding: 9px 10px; border-radius: 8px; margin: 1px 0; }}
 QListWidget::item:hover {{ background: {HOVER}; }}
@@ -178,10 +183,10 @@ QTextBrowser {{ background: {BG_BASE}; border: none; padding: 8px 18px; }}
 
 QScrollArea {{ border: none; }}
 QScrollBar:vertical {{ background: transparent; width: 8px; margin: 2px; }}
-QScrollBar::handle:vertical {{ background: #3f3f46; border-radius: 3px; min-height: 28px; }}
+QScrollBar::handle:vertical {{ background: #3a3a3a; border-radius: 3px; min-height: 28px; }}
 QScrollBar::handle:vertical:hover {{ background: {FAINT}; }}
 QScrollBar:horizontal {{ background: transparent; height: 8px; margin: 2px; }}
-QScrollBar::handle:horizontal {{ background: #3f3f46; border-radius: 3px; min-width: 28px; }}
+QScrollBar::handle:horizontal {{ background: #3a3a3a; border-radius: 3px; min-width: 28px; }}
 QScrollBar::add-line, QScrollBar::sub-line, QScrollBar::add-page, QScrollBar::sub-page {{ height: 0; width: 0; background: none; }}
 QSplitter::handle {{ background: transparent; }}
 QMenu {{ background: {BG_ELEVATED}; border: 1px solid {BORDER}; padding: 4px; border-radius: 8px; }}

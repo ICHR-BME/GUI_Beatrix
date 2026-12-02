@@ -102,7 +102,7 @@ class RobotTab(QWidget):
         self.plot.setAspectLocked(True)
         self.plot.setRange(xRange=(-2.2, 2.2), yRange=(-1.7, 1.7))
         legend(self.plot)
-        self.walls = pg.PlotDataItem(pen=pg.mkPen((113, 113, 122), width=2), connect="pairs")
+        self.walls = pg.PlotDataItem(pen=pg.mkPen((130, 130, 130), width=2), connect="pairs")
         self.plot.addItem(self.walls)
         self.box_items: list[QGraphicsRectItem] = []
         self.overlay = self.plot.plot(name="Ruta de la rutina", pen=pg.mkPen(T.C_E, width=1.5, style=Qt.DashLine))
@@ -190,8 +190,8 @@ class RobotTab(QWidget):
         self.seed = seed
         for cx, cy, w, h in boxes or []:
             it = QGraphicsRectItem(cx - w / 2, cy - h / 2, w, h)
-            it.setBrush(pg.mkBrush(63, 63, 70, 150))
-            it.setPen(pg.mkPen(113, 113, 122, 220, width=0))
+            it.setBrush(pg.mkBrush(64, 64, 64, 160))
+            it.setPen(pg.mkPen(130, 130, 130, 220, width=0))
             it.setZValue(-5)
             self.plot.addItem(it)
             self.box_items.append(it)

@@ -39,6 +39,10 @@ static uint8_t s_npins;
 typedef struct { float v, w; uint32_t ms; } Seg_t;
 static Seg_t    s_segs[CTRL_LINK_MAX_SEGMENTS];
 static uint16_t s_nsegs;
+static float    s_wp[CTRL_LINK_MAX_WAYPOINTS][2];
+static uint16_t s_nwp;
+static volatile uint8_t s_w_run, s_w_start, s_w_abort;
+static float    s_w_v;
 static volatile uint8_t  s_r_run;
 static uint16_t s_r_idx;
 static uint32_t s_r_t;
@@ -206,6 +210,15 @@ static void routine_stop(uint8_t notify)
     s_r_run = 0;
 }
 
+static void path_stop(void)
+{
+    if (s_w_run || s_w_start) {
+        queue_msg("WE,0", NULL);
+        s_w_abort = 1;
+    }
+    s_w_run = s_w_start = 0;
+}
+
 static void handle_line(char *l)
 {
     char *a = strchr(l, ',');
@@ -223,6 +236,7 @@ static void handle_line(char *l)
             ctrl.manual = (uint8_t)(ctrl.mode == CTRL_MODE_MANUAL);
             ctrl.v = ctrl.w = 0;
             routine_stop(1);
+            path_stop();
             ctrl.rx_count++;
             queue_msg_int("OK modo ", ctrl.mode);
         }
@@ -239,6 +253,7 @@ static void handle_line(char *l)
         ctrl.v = ctrl.w = 0;
         ctrl.stop = 1;
         routine_stop(1);
+        path_stop();
         ctrl.rx_count++;
         break;
     case 'K': case 'k':
@@ -273,6 +288,48 @@ static void handle_line(char *l)
             queue_msg("INFO,beatrix fw=" CTRL_LINK_FW_VERSION " segs_max=", num);
         }
         break;
+    case 'W': case 'w':
+        if (!arg1) break;
+        switch (arg1[0] | 0x20) {
+        case 'c':
+            path_stop();
+            s_nwp = 0;
+            queue_msg("OK ruta borrada", NULL);
+            break;
+        case 'a':
+            if (arg2 && s_nwp < CTRL_LINK_MAX_WAYPOINTS) {
+                char *c2 = strchr(arg2, ',');
+                if (c2) {
+                    s_wp[s_nwp][0] = strtof(arg2, NULL) / 1000.f;
+                    s_wp[s_nwp][1] = strtof(c2 + 1, NULL) / 1000.f;
+                    s_nwp++;
+                }
+            } else if (s_nwp >= CTRL_LINK_MAX_WAYPOINTS) {
+                queue_msg("ERR ruta llena", NULL);
+            }
+            break;
+        case 'r':
+            if (s_nwp >= 2) {
+                s_w_v = arg2 ? strtof(arg2, NULL) : 0.5f;
+                if (!(s_w_v > 0.f)) s_w_v = 0.5f;
+                if (s_w_v > 1.f) s_w_v = 1.f;
+                routine_stop(1);
+                s_w_start = 1;
+                s_w_abort = 0;
+                s_w_run = 1;
+                queue_msg_int("OK ruta ", s_nwp);
+            } else {
+                queue_msg("ERR ruta vacia", NULL);
+            }
+            break;
+        case 'x':
+            path_stop();
+            break;
+        default:
+            break;
+        }
+        ctrl.rx_count++;
+        break;
     case 'Q': case 'q':
         if (!arg1) break;
         switch (arg1[0] | 0x20) {
@@ -299,6 +356,7 @@ static void handle_line(char *l)
             if (s_nsegs) {
                 s_r_loops = (uint16_t)(arg2 ? atoi(arg2) : 1);
                 if (s_r_loops == 0) s_r_loops = 1;
+                path_stop();
                 s_r_idx = 0;
                 s_r_t = 0;
                 s_r_run = 1;
@@ -406,6 +464,44 @@ uint8_t CtrlLink_RoutineUpdate(uint32_t dt_ms, float *v, float *w)
 }
 
 uint8_t CtrlLink_RoutineRunning(void) { return s_r_run; }
+
+uint8_t CtrlLink_PathTakeStart(float *v)
+{
+    if (!s_w_start) return 0;
+    s_w_start = 0;
+    if (v) *v = s_w_v;
+    return 1;
+}
+
+uint8_t CtrlLink_PathTakeAbort(void)
+{
+    if (!s_w_abort) return 0;
+    s_w_abort = 0;
+    return 1;
+}
+
+const float (*CtrlLink_Path(uint16_t *n))[2]
+{
+    if (n) *n = s_nwp;
+    return (const float (*)[2])s_wp;
+}
+
+void CtrlLink_PathStatus(uint16_t idx, uint8_t code)
+{
+    char buf[16], *e = put_int(buf, idx);
+    *e++ = ',';
+    e = put_int(e, code);
+    *e = '\0';
+    queue_msg("WS,", buf);
+}
+
+void CtrlLink_PathEnd(uint8_t arrived)
+{
+    if (s_w_run) queue_msg(arrived ? "WE,1" : "WE,0", NULL);
+    s_w_run = s_w_start = 0;
+}
+
+uint8_t CtrlLink_PathRunning(void) { return s_w_run; }
 uint16_t CtrlLink_RoutineLength(void) { return s_nsegs; }
 
 /* ------------------------------------------------------------ callbacks */

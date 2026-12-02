@@ -17,6 +17,8 @@ Telemetría del robot (opcional, STM32 -> PC):
 Eventos (STM32 -> PC):
     QS,<i>     la rutina guardada en la STM32 empezó el segmento i
     QE         la rutina guardada en la STM32 terminó
+    WS,<i>,<e> siguiendo la ruta: va en el punto i, estado e (0 sigue, 1 gira, 2 rodea)
+    WE,<r>     terminó la ruta: 1 = llegó, 0 = bloqueado o abortado
     INFO,...   respuesta a "?" (nombre, versión del firmware, etc.)
 
 PC -> STM32 (una orden por línea, terminada en '\\n'):
@@ -30,6 +32,10 @@ PC -> STM32 (una orden por línea, terminada en '\\n'):
     Q,A,<v>,<w>,<ms> agrega un segmento a esa rutina
     Q,R,<veces>      la ejecuta (la STM32 la corre sola, sin Bluetooth)
     Q,X              la aborta
+    W,C              borra la ruta guardada en la STM32
+    W,A,<x>,<y>      agrega un punto de la ruta en mm (x adelante, y izquierda, desde el inicio)
+    W,R,<v>          sigue la ruta con evasión a velocidad v (0–1)
+    W,X              aborta
     Z                pone en cero encoders / odometría
     ?                pide INFO
 """
@@ -165,6 +171,22 @@ def cmd_routine_abort() -> str:
     return "Q,X\n"
 
 
+def cmd_path_clear() -> str:
+    return "W,C\n"
+
+
+def cmd_path_add(x_m: float, y_m: float) -> str:
+    return f"W,A,{int(round(x_m * 1000))},{int(round(y_m * 1000))}\n"
+
+
+def cmd_path_run(v: float) -> str:
+    return f"W,R,{_fmt(max(0.05, min(1.0, v)))}\n"
+
+
+def cmd_path_abort() -> str:
+    return "W,X\n"
+
+
 def cmd_zero() -> str:
     return "Z\n"
 
@@ -210,6 +232,17 @@ def parse_event(line: str) -> tuple | None:
             return None
     if up == "QE" or up.startswith("QE,"):
         return ("qend",)
+    if up.startswith("WS,"):
+        try:
+            parts = s[3:].split(",")
+            return ("wstep", int(float(parts[0])), int(float(parts[1])) if len(parts) > 1 else 0)
+        except ValueError:
+            return None
+    if up.startswith("WE"):
+        try:
+            return ("wend", int(float(s[3:].split(",")[0])) if len(s) > 3 else 1)
+        except ValueError:
+            return ("wend", 0)
     if up.startswith("INFO"):
         return ("info", s[5:].strip() if len(s) > 5 else "")
     return None

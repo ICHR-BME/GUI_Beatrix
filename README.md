@@ -2,11 +2,11 @@
 
 [![build](https://github.com/ICHR-BME/GUI_Beatrix/actions/workflows/build.yml/badge.svg)](https://github.com/ICHR-BME/GUI_Beatrix/actions/workflows/build.yml)
 
-GUI de escritorio para **Beatrix**, un robot diferencial con **STM32 F446RE** que se comunica por **Bluetooth (HC-05 / HC-06)**. Grafica el lazo de control (r, y, u), maneja el robot a mano, graba y repite rutinas, muestra el robot y sus 4 ultrasónicos en un mapa, activa la evasión de obstáculos y valida el mapa de pines de la Nucleo.
+GUI de escritorio para **Beatrix**, un robot diferencial con **STM32 F446RE** que se comunica por **Bluetooth (HC-05 / HC-06)**. Grafica el lazo de control (r, y, u), maneja el robot a mano, graba y repite rutinas (también **siguiendo la ruta y rodeando obstáculos**), muestra el robot y sus 4 ultrasónicos en un mapa, activa la evasión de obstáculos y valida el mapa de pines de la Nucleo.
 
 **📖 [Manual de usuario](control_gui/manual/MANUAL.md)**: también se abre dentro del programa con **F1**.
 
-El diseño sigue el app kit de **ORION x FrED** (grises zinc, tarjetas, pestañas en píldora, columna de detalle con paro de emergencia) y usa la tipografía Inter (licencia OFL, incluida). Licencia MIT.
+El diseño sigue el app kit de **ORION x FrED** (tarjetas, pestañas en píldora, columna de detalle con paro de emergencia) con la paleta grafito y la tipografía Inter (licencia OFL, incluida). Licencia MIT.
 
 ![screenshot](assets/screenshot.png)
 
@@ -30,7 +30,7 @@ En Linux o macOS se usa `./run.sh`.
 |---|---|
 | **Conexión** | Detecta los puertos Bluetooth (`[BT]`), ST-Link (`[USB]`) y el modo **Demo**. Recuerda el último puerto, se reconecta solo si se cae el Bluetooth y pide la versión del firmware (`?`). |
 | **Modos** | **Auto** (manda la referencia r), **Manual** (W A S D / flechas / cruceta, con slider de velocidad y watchdog) y **Evasión** (la STM32 evade sola; se ajustan `d_stop`/`d_slow`). **Espacio / Esc = paro** siempre. |
-| **Rutinas** | **● REC** graba lo que manejas en manual como segmentos (v, w, duración) y la ruta medida. Las rutinas se editan en una tabla, tienen vista previa del recorrido, opciones de velocidad, repeticiones, **espejo** y **de regreso**, y se reproducen **desde la PC** o **dentro de la STM32** (sin depender del Bluetooth). Con **Esperar si hay obstáculo** la rutina se pausa en vez de chocar, porque los obstáculos de la pista son aleatorios. Se exportan a `.json` o a un `.h` de C. |
+| **Rutinas** | **● REC** graba lo que manejas en manual como segmentos (v, w, duración) y la ruta medida. Las rutinas se editan en una tabla, tienen vista previa del recorrido, opciones de velocidad, repeticiones, **espejo** y **de regreso**, y se reproducen **desde la PC** o **dentro de la STM32** (sin depender del Bluetooth). Se reproducen **por tiempo** (con **Esperar si hay obstáculo**, se pausa en vez de chocar) o en modo **Seguir ruta + evasión**: el robot sigue el recorrido por posición con la odometría y, si algo le estorba, lo rodea y vuelve a la ruta (desde la PC o dentro de la STM32 con `nav.c`). Se exportan a `.json` o a un `.h` de C. |
 | **Robot** | Mapa con odometría (encoders + IMU), contorno real del robot (sacado del STEP), haces de los 4 HC-SR04 coloreados por distancia, rastro, la ruta de la rutina seleccionada y una línea de estado con el obstáculo más cercano. En Demo, **Nueva pista** acomoda los obstáculos al azar, como en la pista real. |
 | **Pines** | Tabla de qué sensor va a qué pin. Valida contra las funciones alternas del F446RE (pines repetidos, SCL/SDA invertidos, encoders que no caen en CH1/CH2 de un mismo timer, TX/RX de distinto USART, pines reservados) y genera **`beatrix_pins.h`** con la lista para CubeMX. Los pines GPIO se pueden reasignar **en caliente** (`P,…`). |
 | **Parámetros** | Tabla de parámetros del firmware (`K,nombre,valor`: kp, ki, d_stop…), medidas del robot y opciones (logs en CSV, cuenta regresiva…). |
@@ -45,6 +45,8 @@ Los datos se guardan en `Documentos\Beatrix\` (rutinas en JSON, logs en CSV, pin
 | ![Robot](control_gui/manual/img/robot.png) | ![Rutinas](control_gui/manual/img/rutinas.png) |
 | **Pines** | **Evasión** |
 | ![Pines](control_gui/manual/img/pines_error.png) | ![Evasión](control_gui/manual/img/evasion.png) |
+| **Seguir ruta + evasión** | **Respuesta** |
+| ![Seguir ruta](control_gui/manual/img/seguir_ruta.png) | ![Respuesta](control_gui/manual/img/respuesta.png) |
 
 ## El robot
 
@@ -64,7 +66,7 @@ El mapa de pines completo está en [`firmware/stm32/PINOUT.md`](firmware/stm32/P
 
 ## Estado del proyecto
 
-**Listo:** GUI completa con el diseño de ORION (conexión, modos, gráficas, rutinas, mapa, pines, parámetros, manual), firmware `ctrl_link` v2 probado en PC, modo Demo con robot simulado y builds del `.exe` en GitHub Actions.
+**Listo:** GUI completa con el diseño de ORION (conexión, modos, gráficas, rutinas, mapa, pines, parámetros, manual), firmware `ctrl_link` v2.1 y `nav.c` probados en PC (nav.c se compara paso a paso con la versión de Python), modo Demo con robot simulado y builds del `.exe` en GitHub Actions.
 
 **Pendiente:**
 
@@ -75,7 +77,7 @@ El mapa de pines completo está en [`firmware/stm32/PINOUT.md`](firmware/stm32/P
 - [ ] **Cuentas por vuelta** de los encoders (11 PPR × 4 × reducción del motor de 140 RPM) y medir v máx. / ω máx. reales.
 - [ ] Probar con el **robot real** (hasta ahora todo se probó en modo Demo).
 
-Las rutinas se repiten **en lazo abierto, por tiempo**. Cuando exista control de velocidad de las ruedas, se podrán repetir por distancia con los encoders, que es mucho más preciso.
+**Por tiempo** las rutinas se repiten en lazo abierto. **Seguir ruta + evasión** corrige con la odometría, así que su precisión depende de los encoders (y del IMU para el ángulo). En el simulador, con pistas aleatorias, llega a la meta en ~3 de cada 4 corridas; las demás terminan bloqueadas en pasos angostos. Falta probarlo en el robot real.
 
 ## Protocolo
 
@@ -88,6 +90,7 @@ Texto ASCII, una línea por mensaje, terminada en `\n` (se acepta `\r\n`).
 | `t_ms,r,y,u` | Muestra del lazo (también `r,y,u` o `r=… y=… u=…` con al menos dos variables). Usa `nan` para lo que no aplique. |
 | `TEL,t_ms,encL,encR,yaw,d1,d2,d3,d4` | Telemetría: cuentas de los encoders, yaw del IMU en grados y los 4 ultrasónicos en cm (`nan` = sin dato). |
 | `QS,i` / `QE` | La rutina guardada en la STM32 empezó el segmento *i* / terminó. |
+| `WS,i,e` / `WE,r` | Siguiendo la ruta: va en el punto *i*, estado *e* (0 sigue, 1 gira, 2 rodea) / terminó (*r* = 1 llegó, 0 bloqueado o abortado). |
 | `INFO,…` `OK …` `ERR …` | Respuestas a comandos. Cualquier otra línea se muestra en la consola. |
 
 **PC → STM32**
@@ -101,6 +104,7 @@ Texto ASCII, una línea por mensaje, terminada en `\n` (se acepta `\r\n`).
 | `K,<nombre>,<valor>` | Parámetro (`CtrlLink_Param()` en el firmware) |
 | `P,<señal>,<pin>` | Reasignar un GPIO, ej. `P,US1_TRIG,PB3` (`CtrlLink_GetPin()`) |
 | `Q,C` · `Q,A,<v>,<w>,<ms>` · `Q,R,<veces>` · `Q,X` | Borrar / agregar segmento / ejecutar / abortar la rutina guardada en la STM32 (máx. 128 segmentos) |
+| `W,C` · `W,A,<x_mm>,<y_mm>` · `W,R,<v>` · `W,X` | Borrar / agregar punto / seguir con evasión a velocidad *v* (0–1) / abortar la ruta en la STM32 (máx. 200 puntos, en el marco del robot al recibir `W,R`). Antes de `W,R` la GUI manda `K` con `d_stop`, `d_slow`, `mm_tick`, `track_mm`, `v_max`, `w_max`. |
 | `Z` | Encoders y odometría a cero |
 | `SIM,TRACK,<semilla>` | Solo modo Demo: pista nueva con obstáculos aleatorios |
 | `?` | Pide `INFO` |
@@ -110,7 +114,8 @@ Texto ASCII, una línea por mensaje, terminada en `\n` (se acepta `\r\n`).
 En [`firmware/stm32/`](firmware/stm32):
 
 - **`ctrl_link.h` / `ctrl_link.c`**: módulo para copiar en `Core/Inc` y `Core/Src`. Recibe por interrupción, envía sin bloquear (los mensajes cortos esperan en cola), no necesita `printf` con floats, y trae parámetros, pines en caliente, rutina a bordo y telemetría.
-- **`main_example.c`**: dónde va cada bloque en tu `main.c`: lazo a 100 Hz, modos, rutina, evasión reactiva de ejemplo, mezcla diferencial y telemetría.
+- **`nav.h` / `nav.c`**: seguir ruta + evasión (misma lógica que `control_gui/nav.py`) y odometría. Sin HAL; ~1.6 KB de RAM para la ruta.
+- **`main_example.c`**: dónde va cada bloque en tu `main.c`: lazo a 100 Hz, modos, rutina, ruta con evasión (`nav_step`), evasión reactiva de ejemplo, mezcla diferencial y telemetría.
 - **`beatrix_pins.h`**: `#define` de cada pin, generado desde la pestaña **Pines**.
 - **[`PINOUT.md`](firmware/stm32/PINOUT.md)**: mapa de pines actual y cómo configurar cada periférico en CubeMX.
 
@@ -144,9 +149,11 @@ control_gui/
   ui_params.py    pestaña Parámetros                    storage.py   carpetas, config, logs CSV
   link.py         hilo del puerto serie + detección BT  protocol.py  parseo de líneas y comandos
   sim.py          STM32 + robot simulados (modo Demo)   analysis.py  buffer y métricas del escalón
+  nav.py          seguir ruta + evasión (= firmware/stm32/nav.c)
   manual/         MANUAL.md + capturas
-firmware/stm32/   módulo C, ejemplo, pines
-tests/            pytest (protocolo, rutinas, pines, odometría, simulador, puerto serie con pty)
+firmware/stm32/   ctrl_link, nav, ejemplo, pines
+tests/            pytest (protocolo, rutinas, pines, odometría, simulador, puerto serie con pty,
+                  y el firmware compilado con gcc: nav.c vs nav.py, comandos W)
 ```
 
 ```bash
@@ -158,6 +165,8 @@ python main.py --demo
 Para generar el `.exe` local se usa `build_exe.bat`. En cada push a `main`, GitHub Actions corre las pruebas y compila el `.exe`; al crear un tag `v*` lo publica en Releases.
 
 ## Versiones
+
+- **v0.4**: modo **Seguir ruta + evasión** (Rutinas y panel Evasión): sigue la rutina por posición, rodea obstáculos y regresa a la ruta, desde la PC o en la STM32 (`nav.c`, comandos `W`, eventos `WS`/`WE`). Regresa la paleta **grafito**. Pruebas del firmware compilado en PC.
 
 - **v0.3**: rediseño con el app kit de ORION x FrED (barra superior con pestañas, columna de detalle con KPIs y paro de emergencia, íconos, Inter), pistas con **obstáculos aleatorios** en el Demo, rutinas que **esperan si hay obstáculo** (PC y STM32, parámetro `r_safe`), odometría que tolera reinicios de encoders, motores de 140 RPM.
 

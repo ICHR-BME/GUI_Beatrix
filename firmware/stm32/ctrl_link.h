@@ -14,12 +14,14 @@
  *     t_ms,r,y,u                          muestra del lazo de control
  *     TEL,t_ms,encL,encR,yaw,d1,d2,d3,d4  telemetría del robot (CtrlLink_SendTelemetry)
  *     QS,<i> / QE                         la rutina guardada empezó el segmento i / terminó
+ *     WS,<i>,<e> / WE,<r>                 ruta: va en el punto i, estado e / terminó (1 llegó)
  *     INFO,...  OK ...  ERR ...           respuestas
  *   PC -> STM32
  *     R,<ref>          referencia                 M,<0|1|2>   modo (auto/manual/evasión)
  *     D,<v>,<w>        manual, v y w en [-1,1]    S           paro (aborta rutina)
  *     K,<nombre>,<v>   parámetro (kp, d_stop…)    P,<señal>,<pin>  reasignar GPIO (ej. P,US1_TRIG,PB3)
  *     Q,C | Q,A,v,w,ms | Q,R,<veces> | Q,X        rutina guardada en la STM32
+ *     W,C | W,A,x_mm,y_mm | W,R,<v> | W,X         ruta para seguir con evasión (nav.c)
  *     Z                encoders/odometría a cero  ?           pide INFO
  */
 #ifndef CTRL_LINK_H
@@ -46,7 +48,10 @@
 #ifndef CTRL_LINK_MAX_PINS
 #define CTRL_LINK_MAX_PINS 16u
 #endif
-#define CTRL_LINK_FW_VERSION "2.0"
+#ifndef CTRL_LINK_MAX_WAYPOINTS
+#define CTRL_LINK_MAX_WAYPOINTS 200u      /* 200 x 8 B = 1.6 KB de RAM */
+#endif
+#define CTRL_LINK_FW_VERSION "2.1"
 
 enum { CTRL_MODE_AUTO = 0, CTRL_MODE_MANUAL = 1, CTRL_MODE_AVOID = 2 };
 
@@ -88,6 +93,16 @@ uint8_t CtrlLink_ParsePin(const char *text, GPIO_TypeDef **port, uint16_t *pin);
 uint8_t CtrlLink_RoutineUpdate(uint32_t dt_ms, float *v, float *w);
 uint8_t CtrlLink_RoutineRunning(void);
 uint16_t CtrlLink_RoutineLength(void);
+
+/* --- ruta con evasión (W,...) — ver nav.h y main_example.c --- */
+/* Regresa 1 una sola vez cuando llega W,R (con >= 2 puntos); v = velocidad 0–1. */
+uint8_t  CtrlLink_PathTakeStart(float *v);
+/* Regresa 1 una sola vez si la GUI abortó la ruta (W,X, W,C, S o M). */
+uint8_t  CtrlLink_PathTakeAbort(void);
+const float (*CtrlLink_Path(uint16_t *n))[2];             /* puntos (x, y) en m        */
+void     CtrlLink_PathStatus(uint16_t idx, uint8_t code);  /* manda WS,idx,code          */
+void     CtrlLink_PathEnd(uint8_t arrived);                /* manda WE,1|0 y la da por terminada */
+uint8_t  CtrlLink_PathRunning(void);
 
 /* --- callbacks HAL --- */
 void CtrlLink_OnRxCplt(UART_HandleTypeDef *huart);

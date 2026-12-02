@@ -10,8 +10,8 @@ from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLay
 from . import theme as T
 from .icons import icon
 
-AXIS_PEN = (161, 161, 170, 70)
-TEXT_PEN = (161, 161, 170, 200)
+AXIS_PEN = (180, 180, 180, 60)
+TEXT_PEN = (173, 173, 173, 210)
 
 
 def card(title: str = "", meta: str = "") -> tuple[QFrame, QVBoxLayout]:
@@ -189,8 +189,8 @@ def style_plot(p: pg.PlotItem, ylabel: str = "", xlabel: str = "") -> None:
 
 
 def legend(p: pg.PlotItem, offset=(-10, 8)):
-    return p.addLegend(offset=offset, labelTextColor=(212, 212, 216), labelTextSize="9pt",
-                       brush=pg.mkBrush(24, 24, 27, 215), pen=pg.mkPen(46, 46, 51))
+    return p.addLegend(offset=offset, labelTextColor=(200, 200, 200), labelTextSize="9pt",
+                       brush=pg.mkBrush(20, 20, 20, 215), pen=pg.mkPen(48, 48, 48))
 
 
 def plot_widget() -> pg.PlotWidget:

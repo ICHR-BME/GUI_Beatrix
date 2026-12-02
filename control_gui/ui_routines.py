@@ -14,10 +14,11 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDoubleSpinBox, QFi
                                QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout,
                                QWidget)
 
+from . import nav as N
 from . import routines as R
 from . import storage
 from . import theme as T
-from .ui_common import button, card, faint, icon_button, legend, muted, style_plot
+from .ui_common import Segmented, button, card, faint, icon_button, legend, muted, style_plot
 
 MAX_ONBOARD = 128
 
@@ -149,6 +150,17 @@ class RoutinesTab(QWidget):
 
         # reproducción
         rc, rl = card("Reproducir")
+        self.how = Segmented(["Por tiempo", "Seguir ruta + evasión"],
+                             ["Repite los segmentos tal cual (lazo abierto)",
+                              "Sigue la ruta por posición con la odometría y esquiva obstáculos"])
+        self.how.changed.connect(self._how_changed)
+        self.how.setMaximumWidth(330)
+        self.how_hint = faint("Repite v, w y tiempos tal cual se grabaron.", wrap=True)
+        hh = QHBoxLayout()
+        hh.setSpacing(12)
+        hh.addWidget(self.how)
+        hh.addWidget(self.how_hint, 1)
+        rl.addLayout(hh)
         o = QHBoxLayout()
         o.setSpacing(10)
         o.addWidget(QLabel("Velocidad", objectName="muted"))
@@ -198,8 +210,9 @@ class RoutinesTab(QWidget):
         self.stop_btn = button("Detener", "danger", slot=lambda: self.ctx.stop_playback(user=True), ico="stop")
         p.addWidget(self.stop_btn)
         p.addSpacing(10)
-        p.addWidget(button("Subir", "", "Guarda la rutina en la STM32 (Q,C + Q,A…)",
-                           slot=self.upload, ico="upload"))
+        self.upload_btn = button("Subir", "", "Guarda la rutina en la STM32 (Q,C + Q,A…). Con «Seguir ruta + evasión» usa «Correr en STM32»",
+                                 slot=self.upload, ico="upload")
+        p.addWidget(self.upload_btn)
         p.addWidget(button("Correr en STM32", "", "La STM32 corre la rutina sola, sin depender del Bluetooth",
                            slot=self.run_onboard, ico="cpu"))
         p.addStretch(1)
@@ -497,6 +510,50 @@ class RoutinesTab(QWidget):
         else:
             self.ctx.robot_tab.set_overlay(None, None)
 
+    # ------------------------------------------------ seguir ruta + evasión
+    def follow_mode(self) -> bool:
+        return self.how.btns[1].isChecked()
+
+    def _how_changed(self, i: int) -> None:
+        self.how.set(i)
+        if i == 1:
+            self.how_hint.setText("Sigue la ruta por posición (necesita telemetría con encoders) y, si algo "
+                                  "estorba, lo rodea y regresa a la ruta. Repeticiones no aplica.")
+        else:
+            self.how_hint.setText("Repite v, w y tiempos tal cual se grabaron.")
+        self.safe.setEnabled(i == 0)
+        self.loops.setEnabled(i == 0)
+        # "Correr en STM32" sube la ruta y la arranca en un paso; "Subir" solo aplica a la rutina por tiempo
+        self.upload_btn.setEnabled(i == 0)
+
+    def route_points(self) -> list[tuple[float, float]] | None:
+        """Ruta a seguir (m, marco del inicio). Usa la ruta medida al grabar si existe."""
+        if not self.current:
+            return None
+        segs = self.segments()
+        pts: list[tuple[float, float]] = []
+        meas = N.path_from_pose_log(self.current.path) if self.current.path else []
+        if len(meas) >= 2 and math.hypot(meas[-1][0] - meas[0][0], meas[-1][1] - meas[0][1]) > 0.05 \
+                and not self.dirty:
+            pts = meas
+            if self.mirror.isChecked():
+                pts = [(x, -y) for x, y in pts]
+        elif segs:
+            g = self.ctx.geom
+            segs2, _ = R.apply_options(segs, R.PlayOptions(1.0, 1, self.mirror.isChecked(), False))
+            xs, ys = R.predict_path(segs2, g.v_max, g.w_max)
+            pts = list(zip(xs, ys))
+        if self.reverse.isChecked() and pts:
+            # de regreso: misma ruta al revés, vista desde el punto final mirando hacia atrás
+            ex, ey = pts[-1]
+            pts = [(-(x - ex), -(y - ey)) for x, y in reversed(pts)]
+        return pts or None
+
+    def cruise_speed(self) -> float:
+        vs = sorted(abs(s.v) for s in self.segments() if abs(s.v) > 1e-3)
+        base = vs[len(vs) // 2] if vs else 0.5
+        return max(0.15, min(1.0, base * self.speed.value()))
+
     # ------------------------------------------------ reproducción
     def _ready_segments(self) -> list[R.Segment] | None:
         if not self.current:
@@ -509,6 +566,13 @@ class RoutinesTab(QWidget):
         return segs
 
     def play(self) -> None:
+        if self.follow_mode():
+            pts = self.route_points()
+            if not pts:
+                QMessageBox.information(self, "Rutinas", "Primero selecciona una rutina con movimiento.")
+                return
+            self.ctx.start_follow(pts, self.cruise_speed(), self.current.name)
+            return
         segs = self._ready_segments()
         if segs:
             self.ctx.start_playback(segs, self.current.name)
@@ -528,6 +592,13 @@ class RoutinesTab(QWidget):
         return self.ctx.upload_routine(base, self.current.name)
 
     def run_onboard(self) -> None:
+        if self.follow_mode():
+            pts = self.route_points()
+            if not pts:
+                QMessageBox.information(self, "Rutinas", "Primero selecciona una rutina con movimiento.")
+                return
+            self.ctx.run_follow_onboard(pts, self.cruise_speed(), self.current.name)
+            return
         if not self.upload():
             return
         self.ctx.run_onboard(self.loops.value(), getattr(self, "_uploaded_len", 0))

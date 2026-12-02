@@ -21,6 +21,7 @@ from PySide6.QtWidgets import (
 )
 
 from . import __version__
+from . import nav as N
 from . import protocol as P
 from . import routines as R
 from . import storage
@@ -155,6 +156,11 @@ class MainWindow(QMainWindow):
         self.play_name = ""
         self.onboard_n = 0
         self.onboard_running = False
+        self.follower: N.PathFollower | None = None
+        self.follow_origin = (0.0, 0.0, 0.0)
+        self.follow_name = ""
+        self.follow_onboard = False
+        self.follow_n = 0
         self.paced: deque[str] = deque()
         self.logger = storage.SessionLogger()
         self.reconnect_left = 0
@@ -432,12 +438,20 @@ class MainWindow(QMainWindow):
         el.addLayout(row(button("Iniciar", "play", "Manda M,2: la STM32 evade sola", slot=self.start_avoid,
                                 ico="radar"),
                          button("Detener", "danger", slot=self.emergency_stop, ico="stop")))
-        el.addWidget(muted("La STM32 esquiva sola con los 4 ultrasónicos; aquí se activa y se ajusta. "
-                           "Los obstáculos de la pista son aleatorios."))
+        el.addWidget(button("Seguir rutina con evasión", "", "Sigue la ruta de la rutina seleccionada "
+                            "(pestaña Rutinas) y rodea los obstáculos que encuentre", slot=self._follow_from_panel,
+                            ico="route"))
+        el.addWidget(muted("«Iniciar» explora libre esquivando. «Seguir rutina» recorre la ruta grabada y "
+                           "rodea lo que estorbe: sirve para la pista con obstáculos aleatorios."))
         self.mode_pages.append(e)
         lay.addWidget(e)
         self._show_mode_page(0)
         return f
+
+    def _follow_from_panel(self) -> None:
+        self.routines_tab._how_changed(1)
+        self.show_tab(1)
+        self.routines_tab.play()
 
     def _show_mode_page(self, mode: int) -> None:
         self.mode_seg.set(mode)
@@ -509,7 +523,7 @@ class MainWindow(QMainWindow):
                         button("PNG", "ghost", "Guardar las gráficas como imagen", slot=self.export_png,
                                ico="image")))
 
-        pg.setConfigOptions(antialias=True, background=T.BG_SURFACE, foreground=(161, 161, 170))
+        pg.setConfigOptions(antialias=True, background=T.BG_SURFACE, foreground=(173, 173, 173))
         frame, fl = card()
         fl.setContentsMargins(8, 10, 12, 8)
         self.glw = pg.GraphicsLayoutWidget()
@@ -530,7 +544,7 @@ class MainWindow(QMainWindow):
         self.p2.setDownsampling(auto=True, mode="peak")
         legend(self.p2)
         self.c_u = self.p2.plot(name="Entrada u", pen=pg.mkPen(T.C_U, width=2),
-                                fillLevel=0, brush=pg.mkBrush(251, 146, 60, 28))
+                                fillLevel=0, brush=pg.mkBrush(212, 160, 112, 26))
         self.p2.setXLink(self.p1)
         self.glw.ci.layout.setRowStretchFactor(0, 3)
         self.glw.ci.layout.setRowStretchFactor(1, 2)
@@ -572,7 +586,7 @@ class MainWindow(QMainWindow):
     def _render_status(self) -> None:
         dot = self._status_color
         if self._status_kind == "ok" and self._pulse:
-            dot = "#2f6b45"
+            dot = "#2a5a3a"
         self.status.setText(f'<span style="color:{dot}">●</span>&nbsp;'
                             f'<span style="color:{self._status_color}">{self._status_text}</span>')
 
@@ -614,6 +628,9 @@ class MainWindow(QMainWindow):
         mode = {0: "automático", 1: "manual", 2: "evasión"}[self.mode]
         if self.recorder.active:
             self.note.set(f"{b('Grabando rutina')} · {self.recorder.elapsed(time.perf_counter()):.1f} s", "err")
+        elif self.follower is not None or self.follow_onboard:
+            st = self._follow_state_text()
+            self.note.set(f"{b('Siguiendo ruta')} · {st}", "warn" if "esquiv" in st else "ok")
         elif self.player is not None:
             what = "esperando: obstáculo enfrente" if self.play_hold else self.play_name
             self.note.set(f"{b('Reproduciendo')} · {what}", "warn" if self.play_hold else "ok")
@@ -771,6 +788,7 @@ class MainWindow(QMainWindow):
 
     def disconnect_link(self) -> None:
         self.stop_playback()
+        self.stop_follow()
         if self.recorder.active:
             self.toggle_record()
         if self.link:
@@ -804,6 +822,7 @@ class MainWindow(QMainWindow):
     def set_mode(self, mode: int) -> None:
         if mode != P.MODE_MANUAL:
             self.stop_playback()
+            self.stop_follow()
             if self.recorder.active:
                 self.toggle_record()
         self.mode = mode
@@ -839,6 +858,7 @@ class MainWindow(QMainWindow):
     def emergency_stop(self) -> None:
         self.keyfilter.keys.clear()
         self.stop_playback()
+        self.stop_follow(user=True)
         if self.onboard_running:
             self.send(P.cmd_routine_abort())
             self.onboard_running = False
@@ -876,6 +896,13 @@ class MainWindow(QMainWindow):
         now = time.perf_counter()
         v_in, w_in, keys = self._manual_input()
         self.dpad.light(keys if self.mode == P.MODE_MANUAL else set())
+        if self.follower is not None:
+            if keys:
+                self.stop_follow(user=True)
+                self.log("sys", "Seguimiento detenido: tomaste el control manual.")
+                return
+            self._follow_tick(now)
+            return
         if self.player is not None:
             if keys:
                 self.stop_playback(user=True)
@@ -1026,6 +1053,104 @@ class MainWindow(QMainWindow):
         self.last_drive = (0.0, 0.0)
         self.routines_tab.set_progress(0, "Detenida." if user else "Terminada.")
 
+    # ================================================================ seguir ruta + evasión
+    def _nav_params(self, v: float) -> N.NavParams:
+        return N.NavParams(v_cruise=v, d_stop=self.param("d_stop", 25), d_slow=self.param("d_slow", 50))
+
+    def _follow_state_text(self) -> str:
+        if self.follower is not None:
+            f = self.follower
+            return f"{N.STATE_NAME[N.STATE_CODE[f.state]]} · {f.progress * 100:.0f} %"
+        return getattr(self, "_onboard_follow_text", "en la STM32")
+
+    def start_follow(self, pts, v: float, name: str) -> None:
+        if not self.is_connected():
+            QMessageBox.information(self, "Seguir ruta", "Conéctate primero (o usa el modo Demo).")
+            return
+        if self.robot_tab.odo._l is None:
+            QMessageBox.information(self, "Seguir ruta",
+                                    "Para seguir la ruta hace falta la odometría: la STM32 tiene que mandar "
+                                    "telemetría (TEL) con los encoders.")
+            return
+        self.stop_playback()
+        if self.recorder.active:
+            self._stop_record()
+        if self.mode != P.MODE_MANUAL:
+            self.set_mode(P.MODE_MANUAL)
+        wp = N.resample(pts, 0.05)
+        self.follower = N.PathFollower(wp, self.geom.v_max, self.geom.w_max, self._nav_params(v))
+        self.follow_origin = self.robot_tab.pose()
+        self.follow_name = name
+        self.play_pill.setObjectName("playPill")
+        restyle(self.play_pill)
+        self.play_pill.setVisible(True)
+        self.last_drive = None
+        self.robot_tab.set_overlay([p[0] for p in wp], [p[1] for p in wp])
+        self.log("sys", f"Siguiendo la ruta de «{name}» con evasión ({len(wp)} puntos, v = {v:.2f}).")
+
+    def _follow_tick(self, now: float) -> None:
+        f = self.follower
+        ox, oy, oth = self.follow_origin
+        x, y, th = self.robot_tab.pose()
+        c, s = math.cos(-oth), math.sin(-oth)
+        rx, ry = c * (x - ox) - s * (y - oy), s * (x - ox) + c * (y - oy)
+        order = self.us_order()
+        d = [self.robot_tab.dist[i] if i is not None else float("nan") for i in order]
+        v, w = f.step(rx, ry, th - oth, d, 0.05)
+        self.routines_tab.set_progress(f.progress, f"PC · {N.STATE_NAME[N.STATE_CODE[f.state]]} · "
+                                                   f"{f.progress * 100:.0f} % · {f.avoids} esquives")
+        evading = f.state in (N.TURN, N.PASS)
+        self.play_pill.setObjectName("warnPill" if evading else "playPill")
+        restyle(self.play_pill)
+        self.play_pill.setText(("Esquivando · " if evading else "Ruta · ") + f"{f.progress * 100:.0f} %")
+        if f.state in (N.DONE, N.BLOCKED):
+            msg = "llegó al final" if f.state == N.DONE else "se bloqueó (no encontró paso)"
+            self.log("sys" if f.state == N.DONE else "err", f"Ruta «{self.follow_name}»: {msg}.")
+            self.stop_follow()
+            return
+        self._send_drive(v, w, now)
+
+    def stop_follow(self, user: bool = False) -> None:
+        if self.follow_onboard:
+            if user:
+                self.send(P.cmd_path_abort())
+            self.follow_onboard = False if user else self.follow_onboard
+        if self.follower is None:
+            return
+        self.follower = None
+        self.play_pill.setVisible(False)
+        self.send(P.cmd_drive(0, 0))
+        self.last_drive = (0.0, 0.0)
+        self.routines_tab.set_progress(0, "Detenido." if user else "Terminado.")
+
+    def run_follow_onboard(self, pts, v: float, name: str) -> None:
+        if not self.is_connected():
+            QMessageBox.information(self, "Seguir ruta", "Conéctate primero.")
+            return
+        self.stop_playback()
+        self.stop_follow()
+        length = sum(math.hypot(b2[0] - a2[0], b2[1] - a2[1]) for a2, b2 in zip(pts, pts[1:]))
+        step = max(0.05, length / (N.MAX_ONBOARD_POINTS - 2))
+        wp = N.resample(pts, step)
+        g = self.geom
+        lines = [P.cmd_mode(P.MODE_MANUAL), P.cmd_path_clear()]
+        lines += [P.cmd_path_add(x, y) for x, y in wp]
+        for name_, val in (("d_stop", self.param("d_stop", 25)), ("d_slow", self.param("d_slow", 50)),
+                           ("mm_tick", g.meters_per_tick * 1000), ("track_mm", g.track * 1000),
+                           ("v_max", g.v_max), ("w_max", g.w_max)):
+            lines.append(P.cmd_param(name_, val))
+        lines.append(P.cmd_path_run(v))
+        self.mode = P.MODE_MANUAL
+        self._show_mode_page(self.mode)
+        self.send_paced(lines)
+        self.follow_onboard = True
+        self.follow_n = len(wp)
+        self.follow_name = name
+        self._onboard_follow_text = "subiendo la ruta…"
+        self.robot_tab.set_overlay([p[0] for p in wp], [p[1] for p in wp])
+        self.log("sys", f"Subiendo la ruta de «{name}» a la STM32: {len(wp)} puntos cada {step * 100:.0f} cm "
+                        f"(~{len(lines) * 0.035:.1f} s) y ejecutando con evasión.")
+
     def upload_routine(self, segs: list[R.Segment], name: str) -> bool:
         if not self.is_connected():
             QMessageBox.information(self, "Subir rutina", "Conéctate primero.")
@@ -1061,6 +1186,23 @@ class MainWindow(QMainWindow):
             self.routines_tab.set_progress(1, "La STM32 terminó la rutina.")
         elif ev[0] == "info":
             self._hint(f"Firmware: {ev[1]}")
+        elif ev[0] == "wstep" and self.follow_onboard:
+            i, code = ev[1], ev[2]
+            frac = i / max(1, self.follow_n - 1)
+            self._onboard_follow_text = f"STM32 · {N.STATE_NAME.get(code, '?')} · {frac * 100:.0f} %"
+            self.routines_tab.set_progress(frac, self._onboard_follow_text)
+            self.play_pill.setObjectName("warnPill" if code in (1, 2) else "playPill")
+            restyle(self.play_pill)
+            self.play_pill.setVisible(True)
+            self.play_pill.setText(("Esquivando · " if code in (1, 2) else "Ruta · ") + f"{frac * 100:.0f} %")
+        elif ev[0] == "wend":
+            ok = ev[1] == 1
+            self.follow_onboard = False
+            self.play_pill.setVisible(False)
+            self.routines_tab.set_progress(1 if ok else 0, "La STM32 llegó al final de la ruta." if ok
+                                           else "La STM32 se detuvo: bloqueada o abortada.")
+            self.log("sys" if ok else "err", f"Ruta «{self.follow_name}» en la STM32: "
+                     + ("llegó." if ok else "se detuvo sin llegar."))
 
     # ================================================================ datos
     def clear_data(self) -> None:

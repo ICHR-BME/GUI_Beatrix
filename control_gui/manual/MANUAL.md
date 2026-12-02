@@ -5,6 +5,7 @@ GUI Beatrix es el programa de escritorio para manejar y revisar a **Beatrix**, e
 - ver en vivo la **referencia r**, la **salida y** y la **entrada u** del lazo de control,
 - manejar el robot **a mano** con el teclado,
 - **grabar** un recorrido y **repetirlo** después (rutinas),
+- **seguir esa ruta esquivando** lo que aparezca en el camino y volver a ella,
 - ver el robot en un **mapa** con sus 4 sensores de distancia,
 - activar la **evasión de obstáculos**,
 - cambiar **a qué pin** va cada sensor sin tocar el código a mano,
@@ -106,7 +107,7 @@ La STM32 maneja sola y esquiva obstáculos con los 4 ultrasónicos. Desde aquí:
 - **Bajar velocidad a**: a partir de esta distancia empieza a reducir la velocidad (`d_slow`).
 - **Iniciar** activa el modo y abre la pestaña **Robot** para que veas los sensores. **Detener** (o Espacio) lo para.
 
-Los obstáculos de la pista son **aleatorios**, así que la evasión es la forma de recorrerla sin conocerla de antemano. En modo Demo, **Nueva pista** (pestaña Robot) acomoda los obstáculos al azar para probar el algoritmo en distintas pistas.
+Los obstáculos de la pista son **aleatorios**, así que la evasión es la forma de recorrerla sin conocerla de antemano. Este modo **no tiene destino**: esquiva y sigue derecho. Para ir a un lugar concreto esquivando lo que aparezca, usa **Seguir rutina con evasión** (el botón de este mismo panel) o **Seguir ruta + evasión** en la pestaña Rutinas: ver [Seguir ruta + evasión](#seguir-ruta--evasión). En modo Demo, **Nueva pista** (pestaña Robot) acomoda los obstáculos al azar para probar el algoritmo en distintas pistas.
 
 ![](img/evasion.png)
 
@@ -127,7 +128,7 @@ La rutina queda guardada y se abre en la pestaña **Rutinas**.
 **Consejos para que la rutina salga bien:**
 - Usa movimientos simples: avanza recto, para, gira, vuelve a avanzar. Una curva hecha con tecla y media se repite peor.
 - Las pausas al inicio y al final se quitan solas (se puede desactivar en Parámetros).
-- **Los obstáculos de la pista cambian.** Una rutina grabada sirve para un recorrido fijo (salir, llegar a un punto, estacionarse), no para esquivar obstáculos que se movieron. Para eso está el modo **Evasión**, y la opción **Esperar si hay obstáculo** hace que la rutina se detenga en lugar de chocar.
+- **Los obstáculos de la pista cambian.** Graba la rutina con la pista **vacía** (o rodeando lo que haya) y luego reprodúcela con **Seguir ruta + evasión**: el robot sigue tu recorrido y rodea lo que encuentre. Con **Por tiempo** solo puede esperar (**Esperar si hay obstáculo**), no rodear.
 - Al reproducir, la rutina se repite **por tiempo**, sin corregir la posición. Si una rueda patina, la batería está más baja o el piso es distinto, el robot puede terminar en otro lugar. Cuando esté listo el control de velocidad de las ruedas, la repetición será mucho más precisa.
 
 ## 6. Pestaña Rutinas
@@ -165,7 +166,46 @@ Con **Mostrar en el mapa** activado, la ruta también se dibuja en la pestaña R
 | **Mostrar en el mapa** | Dibuja la ruta en la pestaña Robot, saliendo desde donde está el robot. |
 | **Esperar si hay obstáculo** | Si un sensor frontal marca menos que *Frenar a*, la rutina se pausa (el tiempo no avanza) y sigue sola cuando se libera el paso. Funciona en las dos formas de reproducir (en la STM32 con el parámetro `r_safe`). |
 
-Hay **dos formas de reproducir**:
+### Por tiempo o siguiendo la ruta
+
+Arriba de las opciones eliges **cómo** se reproduce:
+
+- **Por tiempo**: repite v, w y duraciones tal cual se grabaron. No sabe dónde está el robot, así que no puede rodear nada; a lo más espera (*Esperar si hay obstáculo*).
+- **Seguir ruta + evasión**: convierte la rutina en una **ruta** (puntos x, y cada 5 cm) y el robot la sigue **por posición** con la odometría. Si algo le estorba, lo rodea y regresa a la ruta. Ver la sección siguiente.
+
+### Seguir ruta + evasión
+
+![](img/rutinas_seguir.png)
+
+Qué ruta se usa: la **ruta medida** al grabar (si el robot mandaba telemetría y no editaste los segmentos); si no, la **esperada** del modelo, la que ves en la vista previa. **Espejo**, **De regreso** y **Velocidad** también aplican; **Repeticiones** y **Esperar si hay obstáculo** no.
+
+Cómo esquiva, paso a paso:
+
+1. **Sigue** la ruta (*pure pursuit*: apunta a un punto 25 cm adelante sobre la ruta). Si algo se acerca baja la velocidad.
+2. Si un sensor **frontal** marca menos que *Frenar a*, **gira en sitio** hacia el lado con más espacio hasta ver libre, y un poco más.
+3. **Se separa** de la ruta unos 35 cm hacia ese lado.
+4. **Avanza junto** al obstáculo siguiendo una copia de la ruta desplazada. Cuando el sensor lateral deja de verlo, avanza un poco más (para que pase la cola) y **regresa** a la ruta.
+5. Si vuelve a topar, repite con un rodeo más abierto. Si pasan 15 s sin avanzar sobre la ruta, se rinde: **bloqueado**.
+
+Arriba aparece **Ruta · 62 %**, el panel derecho dice qué está haciendo (*siguiendo la ruta*, *esquivando: girando*, *esquivando: rodeando*) y en el mapa ves la ruta punteada y el recorrido real:
+
+![](img/seguir_ruta.png)
+
+Igual que antes, hay dos lugares donde puede correr:
+
+| | **Reproducir** (desde la PC) | **Correr en STM32** |
+|---|---|---|
+| Quién calcula | La GUI, con la odometría de la telemetría; manda `D,v,w` por Bluetooth. | La STM32 (`nav.c`), con su propia odometría. La ruta se sube con `W,A` (máx. 200 puntos; si es más larga, los puntos se espacian más). |
+| Necesita | Telemetría `TEL` con encoders. | `nav.c/.h` en el firmware (ver sección 13). |
+| Si se cae el Bluetooth | Frena en 0.5 s. | Sigue sola. |
+
+**Limitaciones (léelas antes de la demostración):**
+- Todo depende de la **odometría**. Si las ruedas patinan o *Cuentas por vuelta* está mal, el robot sigue la ruta "en su cabeza" pero termina corrido en la pista. Con IMU el ángulo es mucho mejor.
+- La ruta empieza **donde está el robot** al arrancar, mirando hacia adelante: colócalo igual que al grabar.
+- No hay mapa: solo ve lo que marcan los 4 ultrasónicos en ese momento. Pasillos más angostos que el robot + 2·*Frenar a*, obstáculos pegados a la meta o una pared que tape toda la ruta pueden terminar en **bloqueado**.
+- En el simulador (pistas aleatorias) llega a la meta en la mayoría de los casos, pero no en todos; a veces roza una caja al girar. Pruébalo primero con el robot levantado y luego despacio (Velocidad 0.5×).
+
+Hay **dos formas de reproducir** (en cualquiera de los dos modos):
 
 | | **Desde la PC** (Reproducir, F5) | **En la STM32** (Subir / Correr en STM32) |
 |---|---|---|
@@ -307,7 +347,7 @@ Cada segmento es `[v, w, duración en s]`.
 
 ## 13. Lo que necesita el firmware
 
-Los archivos están en `firmware/stm32/` del repo: `ctrl_link.c/.h` (cópialos a `Core/Src` y `Core/Inc`), `beatrix_pins.h` (se genera desde la pestaña Pines) y `main_example.c` (muestra dónde va cada cosa). En resumen:
+Los archivos están en `firmware/stm32/` del repo: `ctrl_link.c/.h` y `nav.c/.h` (cópialos a `Core/Src` y `Core/Inc`), `beatrix_pins.h` (se genera desde la pestaña Pines) y `main_example.c` (muestra dónde va cada cosa). En resumen:
 
 ```c
 CtrlLink_Init(&huart6, 1.0f);
@@ -315,7 +355,8 @@ while (1) {
     CtrlLink_Poll();                                   // comandos de la GUI
     if (tick) {                                        // cada 10 ms
         float v = 0, w = 0;
-        if (CtrlLink_RoutineUpdate(10, &v, &w)) { }    // rutina guardada en la STM32
+        if (nav_step(&v, &w)) { }                      // ruta + evasión (W,...), ver main_example.c
+        else if (CtrlLink_RoutineUpdate(10, &v, &w)) { }  // rutina guardada en la STM32
         else if (ctrl.mode == CTRL_MODE_MANUAL) { v = CtrlLink_ManualV(); w = CtrlLink_ManualW(); }
         else if (ctrl.mode == CTRL_MODE_AVOID)  { /* tu evasión */ }
         else { /* tu controlador con ctrl.ref y CtrlLink_Param("kp", ...) */ }
@@ -345,3 +386,7 @@ El protocolo completo está en el README.
 | La rutina se queda quieta a medio camino | Hay un obstáculo enfrente y está activado *Esperar si hay obstáculo*. Quítalo o desactiva la opción. |
 | "rutina llena" | La STM32 guarda 128 segmentos. Simplifica la rutina o reprodúcela desde la PC. |
 | La rutina se corta sola | Tocaste una tecla de movimiento, o el Bluetooth se cayó (reproducción desde la PC). |
+| *Seguir ruta* dice "necesita telemetría" | El firmware no manda `TEL` con los encoders. Sin odometría no se puede seguir una ruta por posición. |
+| Termina en **bloqueado** | Pasó 15 s esquivando sin avanzar: el paso es muy angosto o algo tapa la ruta. Mueve el obstáculo o graba otra ruta. |
+| Rodea bien pero termina lejos de la meta | Odometría: revisa *Cuentas por vuelta* y el diámetro de rueda, o agrega el IMU. |
+| "ruta llena" | La STM32 guarda 200 puntos; la GUI ya los espacia para que quepan. Si sale este error, actualiza `ctrl_link.c`. |

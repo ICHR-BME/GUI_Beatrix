@@ -17,7 +17,7 @@ from .ui_common import button, card, muted, scrollable
 LEVEL_ICON = {"ok": ("✓", T.OK), "warn": ("!", T.WARN), "err": ("✗", T.ERR), "empty": ("·", T.FAINT)}
 POSITIONS = [("FL", "Frontal izq."), ("FR", "Frontal der."), ("L", "Lateral izq."), ("R", "Lateral der."),
              ("—", "Sin usar")]
-GROUP_COLORS = {"US": "#7da8e0", "ENC": "#c4a0e8", "IMU": "#8fbf8f", "BT": "#d4c88a", "MOT": "#d4a070"}
+GROUP_COLORS = {"US": "#7da8e0", "ENC": "#c4a0e8", "IMU": "#8fbf8f", "BT": "#d4c88a", "MOT": "#d4a070"}  # paleta de ORION
 
 
 def group_color(group: str) -> str:

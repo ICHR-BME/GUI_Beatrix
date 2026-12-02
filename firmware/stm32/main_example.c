@@ -16,6 +16,7 @@
 /* USER CODE BEGIN Includes */
 #include <math.h>
 #include "ctrl_link.h"
+#include "nav.h"           /* seguir ruta + evasión (W,...) */
 #include "beatrix_pins.h"      /* generado desde la pestaña Pines de la GUI */
 /* USER CODE END Includes */
 
@@ -30,6 +31,9 @@ static float y = 0.f, u = 0.f, integ = 0.f;
 static float dist_cm[4] = { NAN, NAN, NAN, NAN };   /* US1..US4 */
 static int32_t enc_l = 0, enc_r = 0;
 static float yaw_deg = NAN;
+static Nav_t  nav;                                  /* ruta con evasión */
+static Odom_t odom;
+static uint8_t nav_on = 0;
 /* USER CODE END PV */
 
 /* USER CODE BEGIN 0 */
@@ -90,13 +94,53 @@ static void avoid_step(float *v, float *w)
     *w = (!isnan(l) && l < 0.8f * d_stop) ? -0.3f : ((!isnan(r) && r < 0.8f * d_stop) ? 0.3f : 0.f);
 }
 
+/* Seguir la ruta que subió la GUI (botón "Correr en STM32" con "Seguir ruta + evasión").
+ * La odometría va en el marco de la pose al recibir W,R. Regresa 1 si está activa. */
+static uint8_t nav_step(float *v, float *w)
+{
+    float vc;
+    if (CtrlLink_PathTakeAbort()) nav_on = 0;
+    if (CtrlLink_PathTakeStart(&vc)) {
+        NavParams_t p;
+        uint16_t n;
+        const float (*wp)[2] = CtrlLink_Path(&n);
+        Nav_DefaultParams(&p);
+        p.v_cruise = vc;
+        p.d_stop = CtrlLink_Param("d_stop", 25.f);
+        p.d_slow = CtrlLink_Param("d_slow", 50.f);
+        /* v_max (m/s) y w_max (rad/s) los manda la GUI con K desde la geometría del robot */
+        Nav_Init(&nav, wp, n, CtrlLink_Param("v_max", 0.76f), CtrlLink_Param("w_max", 7.7f), &p);
+        Odom_Reset(&odom);
+        nav_on = 1;
+    }
+    if (!nav_on) return 0;
+    Odom_Update(&odom, enc_l, enc_r, yaw_deg,
+                CtrlLink_Param("mm_tick", 0.5f) / 1000.f, CtrlLink_Param("track_mm", 197.1f) / 1000.f);
+    static NavState_t last = NAV_FOLLOW;
+    static uint16_t last_idx = 0xFFFF, k = 0;
+    NavState_t st = Nav_Step(&nav, odom.x, odom.y, odom.th, dist_cm, TS_MS / 1000.f, v, w);
+    k++;
+    if ((st != last || (nav.idx != last_idx && k >= 20))) {      /* WS a <= 5 Hz o al cambiar */
+        CtrlLink_PathStatus(nav.idx, Nav_StateCode(st));
+        last = st; last_idx = nav.idx; k = 0;
+    }
+    if (st == NAV_DONE || st == NAV_BLOCKED) {
+        CtrlLink_PathEnd(st == NAV_DONE);
+        nav_on = 0;
+        *v = *w = 0.f;
+    }
+    return 1;
+}
+
 static void control_step(void)
 {
     read_sensors();
-    if (ctrl.zero) { ctrl.zero = 0; enc_l = enc_r = 0; }
+    if (ctrl.zero) { ctrl.zero = 0; enc_l = enc_r = 0; Odom_Reset(&odom); }
 
     float v = 0.f, w = 0.f;
-    if (ctrl.stop) {                                   /* "S" desde la GUI */
+    if (nav_step(&v, &w)) {
+        /* siguiendo la ruta con evasión: v, w ya vienen llenos */
+    } else if (ctrl.stop) {                                   /* "S" desde la GUI */
         ctrl.stop = 0;
         integ = 0.f;
         u = 0.f;

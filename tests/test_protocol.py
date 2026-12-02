@@ -11,6 +11,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
 from control_gui.analysis import DataBuffer, last_step_metrics  # noqa: E402
 from control_gui.link import SerialLink  # noqa: E402
 from control_gui.protocol import cmd_drive, cmd_reference, parse_line  # noqa: E402
+from control_gui import protocol as P  # noqa: E402
 
 
 def test_csv_3():
@@ -233,3 +234,49 @@ def test_odometry_ignores_encoder_reset():
     assert o.x == x and abs(o.th) < 1e-9
     o.update(100, 100, 0.0, 0.3)
     assert o.x > x
+
+
+def test_path_protocol_and_events():
+    assert P.cmd_path_clear() == "W,C\n"
+    assert P.cmd_path_add(0.5, -0.25) == "W,A,500,-250\n"
+    assert P.cmd_path_run(0.4).startswith("W,R,0.4")
+    assert P.cmd_path_abort() == "W,X\n"
+    assert P.parse_event("WS,12,2") == ("wstep", 12, 2)
+    assert P.parse_event("WE,1") == ("wend", 1)
+    assert P.parse_event("WE,0") == ("wend", 0)
+    assert P.parse_line("WS,12,2") is None
+
+
+def test_nav_resample_and_follow_straight():
+    from control_gui import nav as N
+    wp = N.resample([(0, 0), (1.0, 0)], 0.05)
+    assert len(wp) == 21 and wp[-1] == (1.0, 0)
+    f = N.PathFollower(wp, 0.76, 7.7)
+    x = y = th = 0.0
+    for _ in range(400):                       # robot ideal, sin obstáculos
+        v, w = f.step(x, y, th, [400, 400, 400, 400], 0.02)
+        th += w * 7.7 * 0.02
+        x += v * 0.76 * 0.02 * math.cos(th)
+        y += v * 0.76 * 0.02 * math.sin(th)
+        if f.state == N.DONE:
+            break
+    assert f.state == N.DONE and f.avoids == 0 and abs(y) < 0.02
+
+
+def test_sim_follows_route_onboard_around_obstacle():
+    from control_gui import nav as N
+    p = DemoPlant()
+    p.command("SIM,TRACK,14")
+    p.command("M,1")
+    p.command("W,C")
+    for x, y in N.resample([(0, 0), (2.75, 0)]):
+        assert p.command(f"W,A,{int(x * 1000)},{int(y * 1000)}") is None
+    assert p.command("W,R,0.5").startswith("OK ruta")
+    evs = []
+    for _ in range(int(40 / 0.01)):
+        p.step(0.01)
+        evs += p.pop_events()
+        if p.nav is None:
+            break
+    assert any(e.startswith("WS,") and e.endswith(",1") for e in evs)   # tuvo que esquivar
+    assert "WE,1" in evs
