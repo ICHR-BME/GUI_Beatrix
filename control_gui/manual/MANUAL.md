@@ -67,10 +67,12 @@ El indicador de arriba a la derecha dice cómo va la conexión:
 
 ![](img/respuesta.png)
 
-- **Barra superior**: estado de la conexión, muestras por segundo, indicador **● REC** mientras grabas, indicador **▶** mientras corre una rutina, y el botón **Manual (F1)**.
-- **Panel izquierdo** (siempre visible): Conexión, Modo, valores En vivo y métricas del Último escalón.
-- **Pestañas**: Respuesta, Robot, Rutinas, Pines y Parámetros.
-- **Consola** (botón arriba a la derecha): todo lo que manda la STM32 que no son datos (mensajes, errores) y una caja para mandar comandos a mano.
+La pantalla sigue el mismo diseño que las apps de ORION:
+
+- **Barra superior**: nombre, dispositivo conectado (ej. *COM7 · 9600 baud*), estado (**● En vivo** parpadea mientras llegan datos), las **pestañas** (Respuesta, Robot, Rutinas, Pines, Parámetros; también **Alt+1…5**), indicadores **REC** / rutina, muestras por segundo, el botón de **consola** y el del **manual**.
+- **Escenario** (izquierda): el contenido de la pestaña elegida.
+- **Columna de la derecha** (siempre visible): una línea de estado arriba (qué está pasando ahora), **Conexión**, **Modo**, las cuatro lecturas **r, y, u, e**, las métricas del **Último escalón** y, fija abajo, **Paro de emergencia**.
+- **Consola** (botón de terminal arriba a la derecha): todo lo que manda la STM32 que no son datos (mensajes, errores) y una caja para mandar comandos a mano.
 
 ## 4. Modos: Auto, Manual y Evasión
 
@@ -101,8 +103,10 @@ Escribe la **referencia r** y pulsa **Enviar** (o Enter). *r = 0*, *Invertir* y 
 La STM32 maneja sola y esquiva obstáculos con los 4 ultrasónicos. Desde aquí:
 
 - **Frenar a**: si el obstáculo de enfrente está más cerca que esto, frena y gira (parámetro `d_stop`).
-- **Bajar vel. a**: a partir de esta distancia empieza a reducir la velocidad (`d_slow`).
+- **Bajar velocidad a**: a partir de esta distancia empieza a reducir la velocidad (`d_slow`).
 - **Iniciar** activa el modo y abre la pestaña **Robot** para que veas los sensores. **Detener** (o Espacio) lo para.
+
+Los obstáculos de la pista son **aleatorios**, así que la evasión es la forma de recorrerla sin conocerla de antemano. En modo Demo, **Nueva pista** (pestaña Robot) acomoda los obstáculos al azar para probar el algoritmo en distintas pistas.
 
 ![](img/evasion.png)
 
@@ -112,9 +116,9 @@ Una **rutina** es un recorrido grabado, por ejemplo la pista que tiene que hacer
 
 1. Pon el robot en el **punto de inicio** de la pista, mirando hacia donde debe arrancar.
 2. Elige la **velocidad** con el slider. Más lento suele salir más preciso.
-3. Pulsa **● REC** (o **Ctrl+R**). Si está activada la cuenta regresiva, verás *Grabando en 3… 2… 1…*.
-4. **Maneja** el recorrido con WASD o las flechas. Arriba aparece **● REC** con el tiempo.
-5. Al llegar, pulsa **REC** otra vez y escribe un **nombre**.
+3. Pulsa **Grabar** (o **Ctrl+R**). Si está activada la cuenta regresiva, verás *Grabando en 3… 2… 1…*.
+4. **Maneja** el recorrido con WASD o las flechas. Arriba aparece **REC** con el tiempo.
+5. Al llegar, pulsa **Detener** y escribe un **nombre**.
 
 La rutina queda guardada y se abre en la pestaña **Rutinas**.
 
@@ -123,6 +127,7 @@ La rutina queda guardada y se abre en la pestaña **Rutinas**.
 **Consejos para que la rutina salga bien:**
 - Usa movimientos simples: avanza recto, para, gira, vuelve a avanzar. Una curva hecha con tecla y media se repite peor.
 - Las pausas al inicio y al final se quitan solas (se puede desactivar en Parámetros).
+- **Los obstáculos de la pista cambian.** Una rutina grabada sirve para un recorrido fijo (salir, llegar a un punto, estacionarse), no para esquivar obstáculos que se movieron. Para eso está el modo **Evasión**, y la opción **Esperar si hay obstáculo** hace que la rutina se detenga en lugar de chocar.
 - Al reproducir, la rutina se repite **por tiempo**, sin corregir la posición. Si una rueda patina, la batería está más baja o el piso es distinto, el robot puede terminar en otro lugar. Cuando esté listo el control de velocidad de las ruedas, la repetición será mucho más precisa.
 
 ## 6. Pestaña Rutinas
@@ -157,10 +162,12 @@ Con **Mostrar en el mapa** activado, la ruta también se dibuja en la pestaña R
 | **Repeticiones** | Cuántas veces seguidas. |
 | **Espejo** | Invierte los giros: lo que iba a la izquierda va a la derecha. Sirve para pistas simétricas. |
 | **De regreso** | Recorre la ruta al revés y en reversa, para volver al punto de inicio. |
+| **Mostrar en el mapa** | Dibuja la ruta en la pestaña Robot, saliendo desde donde está el robot. |
+| **Esperar si hay obstáculo** | Si un sensor frontal marca menos que *Frenar a*, la rutina se pausa (el tiempo no avanza) y sigue sola cuando se libera el paso. Funciona en las dos formas de reproducir (en la STM32 con el parámetro `r_safe`). |
 
 Hay **dos formas de reproducir**:
 
-| | **Desde la PC** (▶ Reproducir, F5) | **En la STM32** (Subir / Ejecutar) |
+| | **Desde la PC** (Reproducir, F5) | **En la STM32** (Subir / Correr en STM32) |
 |---|---|---|
 | Cómo funciona | La GUI manda cada comando por Bluetooth en su momento. | La rutina se copia a la STM32 (máx. 128 segmentos) y la STM32 la corre sola. |
 | Si se cae el Bluetooth | El robot frena en 0.5 s (watchdog). | El robot sigue con la rutina. |
@@ -170,21 +177,24 @@ Hay **dos formas de reproducir**:
 En las dos, la barra de progreso y la tabla marcan el segmento actual. **Detener**, **Espacio** o **tocar cualquier tecla de movimiento** cortan la reproducción: siempre puedes tomar el control a mano.
 
 ### Exportar
-- **Exportar .json**: copia del archivo, por ejemplo para pasársela a alguien del equipo.
-- **Exportar .h**: arreglo de C (`static const BeatrixSegment routine_x[] = {...}`) para dejar la rutina fija dentro del firmware.
+Los dos íconos a la derecha de los botones de reproducción:
+- **‹›  .h**: arreglo de C (`static const BeatrixSegment routine_x[] = {...}`) para dejar la rutina fija dentro del firmware.
+- **Archivo  .json**: copia del archivo, por ejemplo para pasársela a alguien del equipo.
 
 ## 7. Pestaña Robot
 
 ![](img/robot.png)
 
 - **Mapa**: posición estimada del robot (odometría con los encoders y el yaw del IMU), su rastro y el contorno real de Beatrix, con medidas sacadas del modelo CAD (`AutonomousVehicle.STEP`).
-- **Haces**: el cono de cada HC-SR04, con largo igual a la distancia medida. Verde = libre, amarillo = más cerca que *Bajar vel.*, rojo = más cerca que *Frenar*.
+- **Haces**: el cono de cada HC-SR04, con largo igual a la distancia medida. Verde = libre, amarillo = más cerca que *Bajar velocidad a*, rojo = más cerca que *Frenar a*.
 - **Distancias**: las 4 lecturas en barras.
 - **Odometría**: x, y, θ, distancia recorrida, v y ω.
 - **Sensores crudos**: cuentas de los encoders, yaw del IMU y a cuántos Hz llega la telemetría.
-- **Reiniciar odometría** pone x = y = θ = 0 (y manda `Z` para que la STM32 ponga sus encoders en cero). Hazlo en el punto de inicio, antes de grabar o reproducir.
+- **Línea de estado** (arriba): *Libre*, *Precaución* o *Obstáculo cerca*, con la distancia más corta y de qué sensor.
+- Íconos: **centrar** en el robot, **borrar el rastro** y **reiniciar odometría** (x = y = θ = 0, y manda `Z` para que la STM32 ponga sus encoders en cero). Reinicia en el punto de inicio, antes de grabar o reproducir.
+- **Nueva pista** (solo en Demo): vuelve a acomodar los obstáculos al azar, como en la pista real, y regresa el robot a la salida. El número de pista aparece en la línea de estado.
 
-> El mapa solo se mueve si el firmware manda la línea `TEL` (ver [sección 13](#13-lo-que-necesita-el-firmware)). En modo Demo también aparecen las paredes de la pista simulada.
+> El mapa solo se mueve si el firmware manda la línea `TEL` (ver [sección 13](#13-lo-que-necesita-el-firmware)). En modo Demo también aparecen las paredes y los obstáculos de la pista simulada.
 
 ## 8. Pestaña Pines
 
@@ -253,7 +263,7 @@ Medidas para la odometría y la vista previa. El diámetro de rueda (104.1 mm) y
 - **Pausar** congela la gráfica y deja hacer zoom con la rueda del mouse y arrastrar.
 - **Auto-escala** ajusta el eje vertical solo. Si la quitas, puedes hacer zoom vertical.
 - **Exportar CSV** guarda los datos (t, r, y, u) y **Imagen** guarda la gráfica en PNG.
-- **Último escalón** (panel izquierdo) calcula **Mp**, **tr** (10–90 %), **ts** (banda del 2 %) y el **error en estado estacionario** del último cambio de referencia.
+- **Último escalón** (columna de la derecha) calcula **Mp**, **tr** (10–90 %), **ts** (banda del 2 %) y el **error en estado estacionario** del último cambio de referencia.
 
 ## 11. Atajos de teclado
 
@@ -264,6 +274,7 @@ Medidas para la odometría y la vista previa. El diámetro de rueda (104.1 mm) y
 | **Ctrl+R** | Empezar / terminar grabación |
 | **F5** | Reproducir la rutina seleccionada |
 | **Ctrl+1 / 2 / 3** | Modo Auto / Manual / Evasión |
+| **Alt+1 … 5** | Pestañas Respuesta / Robot / Rutinas / Pines / Parámetros |
 | **F1** | Este manual |
 
 ## 12. Dónde se guardan las cosas
@@ -330,6 +341,7 @@ El protocolo completo está en el README.
 | El mapa no se mueve | El firmware no manda `TEL`, o *Cuentas por vuelta* está mal. Activa *Mostrar TEL* en la Consola. |
 | El robot gira al revés en el mapa | Un encoder cuenta al revés: niega su lectura en el firmware. |
 | Un haz aparece en el lugar equivocado | Corrige la *Posición de cada ultrasónico* en la pestaña Pines. |
-| La rutina no termina donde debería | Normal en lazo abierto. Graba más lento, con movimientos simples, y mide v máx. / ω máx. Para la corrida final usa *Ejecutar en la STM32*. |
+| La rutina no termina donde debería | Normal en lazo abierto. Graba más lento, con movimientos simples, y mide v máx. / ω máx. Para la corrida final usa *Correr en STM32*. |
+| La rutina se queda quieta a medio camino | Hay un obstáculo enfrente y está activado *Esperar si hay obstáculo*. Quítalo o desactiva la opción. |
 | "rutina llena" | La STM32 guarda 128 segmentos. Simplifica la rutina o reprodúcela desde la PC. |
 | La rutina se corta sola | Tocaste una tecla de movimiento, o el Bluetooth se cayó (reproducción desde la PC). |

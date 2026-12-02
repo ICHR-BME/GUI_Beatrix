@@ -116,7 +116,15 @@ class Odometry:
         k = self.geom.meters_per_tick
         dl = (enc_l - self._l) * k
         dr = (enc_r - self._r) * k
+        was_zeroed = enc_l == 0 and enc_r == 0 and (self._l != 0 or self._r != 0)
         self._l, self._r = enc_l, enc_r
+        if was_zeroed or abs(dl) > 1.5 or abs(dr) > 1.5:
+            # salto imposible entre dos muestras: la STM32 puso los encoders en cero (Z,
+            # reinicio, pista nueva). Se toma como nueva referencia sin mover la pose.
+            if math.isfinite(yaw_deg):
+                self._yaw0 = yaw_deg - math.degrees(self.th)
+            self._t = t
+            return
         ds = (dl + dr) / 2
         if math.isfinite(yaw_deg):
             if self._yaw0 is None:

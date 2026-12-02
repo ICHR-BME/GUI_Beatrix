@@ -35,7 +35,7 @@ class ParamsTab(QWidget):
         h.setSpacing(12)
 
         # ---------------- parámetros del firmware
-        pc, pl = card("Parámetros del firmware (comando K)")
+        pc, pl = card("Parámetros del firmware", "comando K")
         self.table = QTableWidget(0, 3)
         self.table.setHorizontalHeaderLabels(["Nombre", "Valor", "Descripción"])
         self.table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
@@ -50,12 +50,12 @@ class ParamsTab(QWidget):
         pl.addWidget(self.table, 1)
         r = QHBoxLayout()
         r.setSpacing(6)
-        r.addWidget(button("+ Agregar", "", slot=lambda: self._add("nuevo", 0, "")))
-        r.addWidget(button("− Quitar", "", slot=self._remove))
-        r.addWidget(button("Restaurar", "ghost", slot=self._restore))
+        r.addWidget(button("Agregar", "", slot=lambda: self._add("nuevo", 0, ""), ico="plus"))
+        r.addWidget(button("Quitar", "", slot=self._remove, ico="minus"))
+        r.addWidget(button("", "ghost", "Restaurar los parámetros por defecto", slot=self._restore, ico="rotate"))
         r.addStretch(1)
-        r.addWidget(button("Enviar seleccionado", "", slot=self.send_selected))
-        r.addWidget(button("Enviar todos", "primary", slot=self.send_all))
+        r.addWidget(button("Enviar fila", "", "Envía el parámetro seleccionado", slot=self.send_selected, ico="send"))
+        r.addWidget(button("Enviar todos", "primary", slot=self.send_all, ico="send"))
         pl.addLayout(r)
         self.auto_send = QCheckBox("Enviar todos al conectar")
         self.auto_send.setChecked(bool(cfg.get("params_on_connect", False)))
@@ -72,7 +72,7 @@ class ParamsTab(QWidget):
         rv.setContentsMargins(0, 0, 0, 0)
         rv.setSpacing(12)
 
-        gc, gl = card("Robot")
+        gc, gl = card("Robot", "medidas del STEP")
         gg = QGridLayout()
         gg.setHorizontalSpacing(10)
         gg.setVerticalSpacing(8)
@@ -100,9 +100,9 @@ class ParamsTab(QWidget):
         self.dir_edit = QLineEdit(storage.data_dir())
         self.dir_edit.setReadOnly(True)
         dr.addWidget(self.dir_edit, 1)
-        dr.addWidget(button("Cambiar…", "", slot=self._change_dir))
+        dr.addWidget(button("Cambiar", "", slot=self._change_dir, ico="folder"))
         dl.addLayout(dr)
-        dl.addWidget(button("Abrir carpeta de datos", "ghost",
+        dl.addWidget(button("Abrir carpeta de datos", "ghost", ico="folder",
                             slot=lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(storage.data_dir()))))
         self.log_chk = QCheckBox("Guardar cada sesión en CSV (logs/)")
         self.log_chk.setChecked(bool(cfg.get("log_sessions", False)))

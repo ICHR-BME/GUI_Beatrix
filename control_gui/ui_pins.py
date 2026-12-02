@@ -12,9 +12,9 @@ from PySide6.QtWidgets import (QComboBox, QFileDialog, QGridLayout, QHBoxLayout,
 from . import pins as PN
 from . import storage
 from . import theme as T
-from .ui_common import button, card, muted
+from .ui_common import button, card, muted, scrollable
 
-LEVEL_ICON = {"ok": ("✓", T.OK), "warn": ("!", T.WARN), "err": ("✗", T.ERR), "empty": ("·", T.H_DIM)}
+LEVEL_ICON = {"ok": ("✓", T.OK), "warn": ("!", T.WARN), "err": ("✗", T.ERR), "empty": ("·", T.FAINT)}
 POSITIONS = [("FL", "Frontal izq."), ("FR", "Frontal der."), ("L", "Lateral izq."), ("R", "Lateral der."),
              ("—", "Sin usar")]
 GROUP_COLORS = {"US": "#7da8e0", "ENC": "#c4a0e8", "IMU": "#8fbf8f", "BT": "#d4c88a", "MOT": "#d4a070"}
@@ -41,18 +41,19 @@ class PinsTab(QWidget):
         h.addWidget(split)
 
         # --- tabla
-        tc, tl = card("Conexiones de la STM32 (NUCLEO-F446RE)")
+        tc, tl = card("Conexiones de la STM32", "NUCLEO-F446RE")
         top = QHBoxLayout()
         self.summary = QLabel()
         top.addWidget(self.summary, 1)
-        top.addWidget(button("Restaurar", "ghost", "Vuelve al mapa de pines por defecto", slot=self.restore))
-        top.addWidget(button("Cargar…", "ghost", slot=self.load_file))
-        top.addWidget(button("Guardar como…", "ghost", slot=self.save_as))
+        top.addWidget(button("Restaurar", "ghost", "Vuelve al mapa de pines por defecto", slot=self.restore,
+                             ico="rotate"))
+        top.addWidget(button("Cargar", "ghost", slot=self.load_file, ico="folder"))
+        top.addWidget(button("Guardar como", "ghost", slot=self.save_as, ico="download"))
         tl.addLayout(top)
         self.table = QTableWidget(0, 5)
         self.table.setHorizontalHeaderLabels(["Señal", "Pin", "Periférico", "Estado", "En caliente"])
         hh = self.table.horizontalHeader()
-        for c, wdt in enumerate((215, 125, 150, 300, 80)):
+        for c, wdt in enumerate((215, 140, 140, 300, 80)):
             hh.setSectionResizeMode(c, QHeaderView.Interactive)
             self.table.setColumnWidth(c, wdt)
         hh.setSectionResizeMode(3, QHeaderView.Stretch)
@@ -105,23 +106,24 @@ class PinsTab(QWidget):
             lb.setMinimumWidth(58)
             lb.setMinimumHeight(36)
             self.chips[n] = lb
-            self.board.addWidget(lb, i // 4, i % 4)
+            self.board.addWidget(lb, i // 3, i % 3)
         bl.addLayout(self.board)
         bl.addWidget(muted("Color = qué lo usa (azul ultrasónicos, violeta encoders, verde IMU, "
                            "amarillo Bluetooth, naranja motores). Rojo = conflicto."))
         sv.addWidget(bc)
 
         ac, al = card("Firmware")
-        al.addWidget(button("Generar beatrix_pins.h…", "primary",
-                            "Cabecera con #define de cada pin + lista para CubeMX", slot=self.gen_header))
-        al.addWidget(button("Copiar lista para CubeMX", "", slot=self.copy_checklist))
+        al.addWidget(button("Generar beatrix_pins.h", "primary",
+                            "Cabecera con #define de cada pin + lista para CubeMX", slot=self.gen_header, ico="code"))
+        al.addWidget(button("Copiar lista para CubeMX", "", slot=self.copy_checklist, ico="copy"))
         al.addWidget(button("Enviar pines GPIO a la STM32", "",
-                            "Manda P,<señal>,<pin> para TRIG/ECHO/IN1/IN2 (sin recompilar)", slot=self.send_runtime))
+                            "Manda P,<señal>,<pin> para TRIG/ECHO/IN1/IN2 (sin recompilar)", slot=self.send_runtime,
+                            ico="send"))
         sv.addWidget(ac)
         sv.addStretch(1)
         side.setMinimumWidth(280)
-        side.setMaximumWidth(340)
-        split.addWidget(side)
+        side.setMaximumWidth(330)
+        split.addWidget(scrollable(side, 340))
         split.setSizes([1000, 290])
 
         self._build_rows()

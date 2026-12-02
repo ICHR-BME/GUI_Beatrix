@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDoubleSpinBox, QFi
 from . import routines as R
 from . import storage
 from . import theme as T
-from .ui_common import button, card, legend, muted, style_plot
+from .ui_common import button, card, faint, icon_button, legend, muted, style_plot
 
 MAX_ONBOARD = 128
 
@@ -55,10 +55,10 @@ class RoutinesTab(QWidget):
 
         # ---------------- biblioteca
         lib, ll = card("Rutinas guardadas")
-        lib.setMinimumWidth(250)
+        lib.setMinimumWidth(220)
         row = QHBoxLayout()
-        self.rec_btn = button("●  Grabar nueva", "rec", "Graba lo que hagas en modo manual (Ctrl+R)",
-                              slot=lambda: self.ctx.toggle_record(), checkable=True)
+        self.rec_btn = button("Grabar nueva", "rec", "Graba lo que hagas en modo manual (Ctrl+R)",
+                              slot=lambda: self.ctx.toggle_record(), checkable=True, ico="rec")
         row.addWidget(self.rec_btn, 1)
         ll.addLayout(row)
         self.list = QListWidget()
@@ -67,13 +67,14 @@ class RoutinesTab(QWidget):
         ll.addWidget(self.list, 1)
         g = QGridLayout()
         g.setSpacing(6)
-        g.addWidget(button("Renombrar", "", slot=self.rename), 0, 0)
-        g.addWidget(button("Duplicar", "", slot=self.duplicate), 0, 1)
-        g.addWidget(button("Importar…", "", "Copia un .json de rutina a la carpeta", slot=self.import_file), 1, 0)
-        g.addWidget(button("Eliminar", "danger", slot=self.delete), 1, 1)
+        g.addWidget(button("Renombrar", "ghost", slot=self.rename, ico="edit"), 0, 0)
+        g.addWidget(button("Duplicar", "ghost", slot=self.duplicate, ico="copy"), 0, 1)
+        g.addWidget(button("Importar", "ghost", "Copia un .json de rutina a la carpeta", slot=self.import_file,
+                           ico="download"), 1, 0)
+        g.addWidget(button("Eliminar", "ghost", slot=self.delete, ico="trash", ico_color="#f87171"), 1, 1)
+        g.addWidget(button("Abrir carpeta", "ghost", slot=self.open_folder, ico="folder"), 2, 0, 1, 2)
         ll.addLayout(g)
-        ll.addWidget(button("Abrir carpeta", "ghost", slot=self.open_folder))
-        self.folder_lbl = muted("")
+        self.folder_lbl = faint("")
         ll.addWidget(self.folder_lbl)
         split.addWidget(lib)
 
@@ -112,16 +113,17 @@ class RoutinesTab(QWidget):
         tl.addWidget(self.table, 1)
         tb = QHBoxLayout()
         tb.setSpacing(6)
-        tb.addWidget(button("+ Agregar", "", "Agrega un segmento después del seleccionado", slot=self.add_row))
-        tb.addWidget(button("− Quitar", "", slot=self.remove_rows))
-        tb.addWidget(button("↑", "", "Subir", slot=lambda: self.move_row(-1)))
-        tb.addWidget(button("↓", "", "Bajar", slot=lambda: self.move_row(1)))
+        tb.addWidget(button("Agregar", "", "Agrega un segmento después del seleccionado", slot=self.add_row,
+                            ico="plus"))
+        tb.addWidget(button("Quitar", "", slot=self.remove_rows, ico="minus"))
+        tb.addWidget(button("", "", "Subir", slot=lambda: self.move_row(-1), ico="up"))
+        tb.addWidget(button("", "", "Bajar", slot=lambda: self.move_row(1), ico="down"))
         tb.addStretch(1)
         self.save_btn = button("Guardar cambios", "primary", slot=self.save_current)
         self.save_btn.setEnabled(False)
         tb.addWidget(self.save_btn)
         tl.addLayout(tb)
-        tl.addWidget(muted("v y w van de −1 a 1 (fracción de la velocidad máxima). w > 0 gira a la izquierda."))
+        tl.addWidget(faint("v y w van de −1 a 1 (fracción de la velocidad máxima). w > 0 gira a la izquierda."))
         mid.addWidget(tc)
 
         # vista previa
@@ -139,7 +141,7 @@ class RoutinesTab(QWidget):
         self.pp.addItem(self.c_start)
         self.pp.addItem(self.c_end)
         pl.addWidget(self.pw, 1)
-        self.pred_hint = muted("")
+        self.pred_hint = faint("")
         pl.addWidget(self.pred_hint)
         mid.addWidget(pc)
         mid.setSizes([520, 420])
@@ -174,34 +176,43 @@ class RoutinesTab(QWidget):
         self.show_on_map = QCheckBox("Mostrar en el mapa")
         self.show_on_map.setChecked(True)
         self.show_on_map.toggled.connect(self.update_preview)
-        o.addWidget(self.show_on_map)
+        self.safe = QCheckBox("Esperar si hay obstáculo")
+        self.safe.setChecked(True)
+        self.safe.setToolTip("Si un sensor frontal marca menos que «Frenar a», la rutina se detiene y "
+                             "sigue cuando se libera el paso. Útil porque los obstáculos de la pista cambian.")
         o.addStretch(1)
         rl.addLayout(o)
+        o2 = QHBoxLayout()
+        o2.setSpacing(14)
+        o2.addWidget(self.show_on_map)
+        o2.addWidget(self.safe)
+        o2.addStretch(1)
+        rl.addLayout(o2)
 
         p = QHBoxLayout()
         p.setSpacing(6)
-        self.play_btn = button("▶  Reproducir desde la PC", "play",
+        self.play_btn = button("Reproducir", "play",
                                "La GUI manda los comandos por Bluetooth con el tiempo de cada segmento (F5)",
-                               slot=self.play)
+                               slot=self.play, ico="play")
         p.addWidget(self.play_btn)
-        self.stop_btn = button("■  Detener", "danger", slot=lambda: self.ctx.stop_playback(user=True))
+        self.stop_btn = button("Detener", "danger", slot=lambda: self.ctx.stop_playback(user=True), ico="stop")
         p.addWidget(self.stop_btn)
-        p.addSpacing(12)
-        p.addWidget(button("Subir a la STM32", "", "Guarda la rutina en la STM32 (Q,C + Q,A…)",
-                           slot=self.upload))
-        p.addWidget(button("Ejecutar en la STM32", "", "La STM32 corre la rutina sola, sin depender del Bluetooth",
-                           slot=self.run_onboard))
+        p.addSpacing(10)
+        p.addWidget(button("Subir", "", "Guarda la rutina en la STM32 (Q,C + Q,A…)",
+                           slot=self.upload, ico="upload"))
+        p.addWidget(button("Correr en STM32", "", "La STM32 corre la rutina sola, sin depender del Bluetooth",
+                           slot=self.run_onboard, ico="cpu"))
         p.addStretch(1)
-        p.addWidget(button("Exportar .h", "ghost", "Arreglo de C para dejar la rutina fija en el firmware",
-                           slot=self.export_c))
-        p.addWidget(button("Exportar .json", "ghost", slot=self.export_json))
+        p.addWidget(icon_button("code", "Exportar como .h (arreglo de C para dejarla fija en el firmware)",
+                                self.export_c))
+        p.addWidget(icon_button("file", "Exportar el .json de la rutina", self.export_json))
         rl.addLayout(p)
         pr = QHBoxLayout()
         self.progress = QProgressBar()
         self.progress.setRange(0, 1000)
         pr.addWidget(self.progress, 1)
         self.prog_lbl = muted("Listo.", wrap=False)
-        self.prog_lbl.setMinimumWidth(260)
+        self.prog_lbl.setMinimumWidth(200)
         pr.addWidget(self.prog_lbl)
         rl.addLayout(pr)
         dv.addWidget(rc)
@@ -528,6 +539,8 @@ class RoutinesTab(QWidget):
             self.table.selectRow(row)
 
     def set_recording(self, on: bool) -> None:
-        self.rec_btn.setText("■  Detener grabación" if on else "●  Grabar nueva")
+        from .icons import icon
+        self.rec_btn.setText(" Detener grabación" if on else " Grabar nueva")
+        self.rec_btn.setIcon(icon("stop" if on else "rec", T.BG_BASE if on else T.ERR))
         self.rec_btn.setChecked(on)
 

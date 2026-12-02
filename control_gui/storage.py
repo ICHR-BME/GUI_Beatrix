@@ -24,6 +24,7 @@ DEFAULT_PARAMS = [
     ["d_stop", 25, "Evasión: distancia para frenar y girar (cm)"],
     ["d_slow", 50, "Evasión: distancia para empezar a bajar velocidad (cm)"],
     ["v_evasion", 0.5, "Evasión: velocidad de crucero (0–1)"],
+    ["r_safe", 1, "Rutina en la STM32: esperar si hay obstáculo enfrente (1 = sí, 0 = no)"],
 ]
 
 

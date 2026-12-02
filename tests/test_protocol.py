@@ -200,3 +200,36 @@ def test_sim_routine_and_avoid():
         p.step(0.005)
     assert p.px > x0 + 0.5           # avanza en modo evasión
     assert parse_telemetry(p.telemetry_line()) is not None
+
+
+def test_random_track_is_reproducible_and_safe():
+    from control_gui.sim import START_POSE, make_track
+    a, b = make_track(123), make_track(123)
+    assert a == b and 5 <= len(a) <= 8
+    assert make_track(124) != a
+    for cx, cy, w, h in a:          # la zona de salida queda libre
+        assert math.hypot(cx - START_POSE[0], cy - START_POSE[1]) >= 0.65
+
+
+def test_sim_routine_waits_for_obstacle():
+    p = DemoPlant()
+    p.command("SIM,TRACK,5")
+    p.px, p.py, p.pth = 1.7, 0.0, 0.0        # mirando a la pared derecha, a ~10 cm
+    for cmd in ["M,1", "Q,C", "Q,A,0.5,0,400", "Q,R,1"]:
+        p.command(cmd)
+    for _ in range(200):
+        p.step(0.005)
+    assert p.r_run and p.r_idx == 0          # sigue esperando: no avanzó
+
+
+def test_odometry_ignores_encoder_reset():
+    g = RobotGeometry(wheel_diameter=0.1, track=0.2, ticks_per_rev=1000)
+    o = Odometry(g)
+    n = 1000 / (math.pi * 0.1)
+    o.update(5 * n, 5 * n, 30.0, 0)      # primera muestra = referencia
+    o.update(5 * n + 100, 5 * n + 100, 30.0, 0.1)
+    x = o.x
+    o.update(0, 0, 0.0, 0.2)             # la STM32 puso todo en cero
+    assert o.x == x and abs(o.th) < 1e-9
+    o.update(100, 100, 0.0, 0.3)
+    assert o.x > x

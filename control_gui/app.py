@@ -1,4 +1,6 @@
-"""Ventana principal de GUI Beatrix."""
+"""Ventana principal de GUI Beatrix — maquetada como una app del kit de ORION:
+barra superior (título, dispositivo, estado, pestañas), escenario a la izquierda,
+columna de detalle a la derecha con lecturas y el paro de emergencia fijo abajo."""
 from __future__ import annotations
 
 import csv
@@ -10,12 +12,12 @@ from collections import deque
 
 import numpy as np
 import pyqtgraph as pg
-from PySide6.QtCore import QEvent, QObject, QSettings, Qt, QTimer
+from PySide6.QtCore import QEvent, QObject, QSettings, QSize, Qt, QTimer
 from PySide6.QtGui import QColor, QIcon, QKeySequence, QPalette, QShortcut
 from PySide6.QtWidgets import (
     QAbstractSpinBox, QApplication, QCheckBox, QComboBox, QDoubleSpinBox, QFileDialog, QFrame,
     QGridLayout, QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMainWindow, QMessageBox,
-    QPlainTextEdit, QPushButton, QScrollArea, QSlider, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
+    QPlainTextEdit, QPushButton, QScrollArea, QSlider, QSpinBox, QStackedWidget, QVBoxLayout, QWidget,
 )
 
 from . import __version__
@@ -24,10 +26,12 @@ from . import routines as R
 from . import storage
 from . import theme as T
 from .analysis import DataBuffer, last_step_metrics
+from .icons import icon
 from .link import DEMO_PORT, BaseLink, DemoLink, SerialLink, list_serial_ports
 from .robot import RobotGeometry
-from .sim import START_POSE, WALLS
-from .ui_common import Stat, button, card, field, legend, muted, restyle, style_plot
+from .sim import DEFAULT_SEED, START_POSE, make_track, make_walls
+from .ui_common import (Kpi, Note, Segmented, b, button, card, field, icon_button, legend, muted,
+                        restyle, row, style_plot)
 from .ui_help import ManualDialog
 from .ui_params import ParamsTab
 from .ui_pins import PinsTab
@@ -37,33 +41,47 @@ from .ui_routines import RoutinesTab, fmt_dur
 BAUDS = ["9600", "19200", "38400", "57600", "115200", "230400", "460800"]
 TIME_MODES = [("Auto", "auto"), ("Reloj de la PC", "pc"), ("t del MCU en s", "s"),
               ("t del MCU en ms", "ms")]
-MODE_NAMES = {0: "Automático", 1: "Manual", 2: "Evasión"}
+TABS = [("Respuesta", "activity"), ("Robot", "map"), ("Rutinas", "route"), ("Pines", "cpu"),
+        ("Parámetros", "sliders")]
 
 
 class DPad(QWidget):
-    """Cruceta: ↑ ↓ avance/reversa, ← → giro, ■ paro."""
+    """Cruceta: ↑ ↓ avance/reversa, ← → giro, ■ paro. Se ilumina también con el teclado."""
 
     def __init__(self, on_stop) -> None:
         super().__init__()
         g = QGridLayout(self)
         g.setContentsMargins(0, 0, 0, 0)
         g.setSpacing(6)
-        self.btn = {}
-        for name, txt, r, c in [("up", "▲", 0, 1), ("left", "◀", 1, 0), ("right", "▶", 1, 2),
-                                ("down", "▼", 2, 1)]:
-            b = QPushButton(txt, objectName="pad")
-            b.setFocusPolicy(Qt.NoFocus)
-            g.addWidget(b, r, c)
-            self.btn[name] = b
-        stop = QPushButton("■", objectName="pad")
+        self.btn: dict[str, QPushButton] = {}
+        for name, ico, r, c in [("up", "up", 0, 1), ("left", "left", 1, 0), ("right", "right", 1, 2),
+                                ("down", "down", 2, 1)]:
+            bt = QPushButton(objectName="pad")
+            bt.setFocusPolicy(Qt.NoFocus)
+            bt.setIcon(icon(ico, T.TEXT, 18))
+            bt.setIconSize(QSize(18, 18))
+            g.addWidget(bt, r, c)
+            self.btn[name] = bt
+        stop = QPushButton(objectName="pad")
         stop.setFocusPolicy(Qt.NoFocus)
+        stop.setIcon(icon("stop", T.ERR, 16))
         stop.setToolTip("Paro (Espacio)")
-        stop.setStyleSheet(f"color: {T.ERR};")
         stop.clicked.connect(on_stop)
         g.addWidget(stop, 1, 1)
+        self._lit: set[str] = set()
 
     def pressed(self) -> set[str]:
-        return {k for k, b in self.btn.items() if b.isDown()}
+        return {k for k, bt in self.btn.items() if bt.isDown()}
+
+    def light(self, keys: set[str]) -> None:
+        if keys == self._lit:
+            return
+        self._lit = set(keys)
+        for k, bt in self.btn.items():
+            on = k in keys
+            bt.setProperty("active", "true" if on else "false")
+            bt.setIcon(icon(k, T.BG_BASE if on else T.TEXT, 18))
+            restyle(bt)
 
 
 class KeyFilter(QObject):
@@ -108,7 +126,8 @@ class MainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("Beatrix · Control Link")
-        self.resize(1440, 880)
+        scr = QApplication.primaryScreen().availableGeometry()
+        self.resize(min(1480, int(scr.width() * 0.94)), min(900, int(scr.height() * 0.92)))
         self.settings = QSettings("Beatrix", "ControlLink")
         self.config = storage.load_config()
         self.geom = (RobotGeometry.from_dict(self.config["geometry"]) if "geometry" in self.config
@@ -132,6 +151,7 @@ class MainWindow(QMainWindow):
         self.countdown_left = 0
         self.player: R.Player | None = None
         self.play_t0 = 0.0
+        self.play_hold = False
         self.play_name = ""
         self.onboard_n = 0
         self.onboard_running = False
@@ -140,6 +160,9 @@ class MainWindow(QMainWindow):
         self.reconnect_left = 0
         self.last_port: tuple[str, int] | None = None
         self.was_connected = False
+        self.track_seed = int(self.settings.value("track_seed", DEFAULT_SEED))
+        self._status_kind = "idle"
+        self._pulse = False
 
         self.params_tab = None
         self.pins_tab = None
@@ -152,6 +175,8 @@ class MainWindow(QMainWindow):
         QShortcut(QKeySequence("Ctrl+1"), self, activated=lambda: self.set_mode(P.MODE_AUTO))
         QShortcut(QKeySequence("Ctrl+2"), self, activated=lambda: self.set_mode(P.MODE_MANUAL))
         QShortcut(QKeySequence("Ctrl+3"), self, activated=lambda: self.set_mode(P.MODE_AVOID))
+        for i in range(len(TABS)):
+            QShortcut(QKeySequence(f"Alt+{i + 1}"), self, activated=lambda k=i: self.show_tab(k))
 
         self.refresh_ports()
         self._restore()
@@ -166,6 +191,8 @@ class MainWindow(QMainWindow):
         self.metrics_timer.start()
         self.paced_timer = QTimer(self, interval=35, timeout=self._paced_tick)
         self.paced_timer.start()
+        self.pulse_timer = QTimer(self, interval=900, timeout=self._pulse_tick)
+        self.pulse_timer.start()
         self.countdown_timer = QTimer(self, interval=1000, timeout=self._countdown_tick)
         self.reconnect_timer = QTimer(self, interval=3000, timeout=self._try_reconnect)
 
@@ -176,14 +203,62 @@ class MainWindow(QMainWindow):
         v = QVBoxLayout(root)
         v.setContentsMargins(0, 0, 0, 0)
         v.setSpacing(0)
+        v.addWidget(self._build_topbar())
 
+        body = QHBoxLayout()
+        body.setContentsMargins(0, 0, 0, 0)
+        body.setSpacing(0)
+        v.addLayout(body, 1)
+
+        # escenario
+        stage = QWidget()
+        sv = QVBoxLayout(stage)
+        sv.setContentsMargins(16, 14, 16, 14)
+        sv.setSpacing(12)
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self._build_response_tab())
+        self.robot_tab = RobotTab(self)
+        self.stack.addWidget(self.robot_tab)
+        self.routines_tab = RoutinesTab(self)
+        self.stack.addWidget(self.routines_tab)
+        self.pins_tab = PinsTab(self)
+        self.stack.addWidget(self.pins_tab)
+        self.params_tab = ParamsTab(self)
+        self.stack.addWidget(self.params_tab)
+        sv.addWidget(self.stack, 1)
+        sv.addWidget(self._build_console())
+        body.addWidget(stage, 1)
+
+        body.addWidget(self._build_detail())
+        self.show_tab(0)
+        self._set_status("idle")
+
+    def _build_topbar(self) -> QWidget:
         top = QFrame(objectName="topbar")
-        top.setFixedHeight(52)
+        top.setFixedHeight(54)
         th = QHBoxLayout(top)
-        th.setContentsMargins(18, 0, 14, 0)
-        th.addWidget(QLabel("BEATRIX", objectName="brand"))
+        th.setContentsMargins(20, 0, 14, 0)
+        th.setSpacing(12)
+        logo = QLabel()
+        logo.setPixmap(icon("bot", T.TEXT, 20).pixmap(20, 20))
+        th.addWidget(logo)
+        th.addWidget(QLabel("Beatrix", objectName="appTitle"))
+        self.device_lbl = QLabel("Sin dispositivo", objectName="device")
+        th.addWidget(self.device_lbl)
+        self.status = QLabel(objectName="status")
+        th.addWidget(self.status)
         th.addSpacing(8)
-        th.addWidget(QLabel("Control Link · STM32 F446RE", objectName="brandSub"))
+        self.tab_btns: list[QPushButton] = []
+        for i, (name, ico) in enumerate(TABS):
+            bt = QPushButton(" " + name, objectName="tab")
+            bt.setCheckable(True)
+            bt.setCursor(Qt.PointingHandCursor)
+            bt.setIcon(icon(ico, T.MUTED, 15))
+            bt.setIconSize(QSize(15, 15))
+            bt.setToolTip(f"Alt+{i + 1}")
+            bt.clicked.connect(lambda _c=False, k=i: self.show_tab(k))
+            th.addWidget(bt)
+            self.tab_btns.append(bt)
         th.addStretch(1)
         self.rec_pill = QLabel(objectName="recPill")
         self.rec_pill.setVisible(False)
@@ -191,77 +266,68 @@ class MainWindow(QMainWindow):
         self.play_pill = QLabel(objectName="playPill")
         self.play_pill.setVisible(False)
         th.addWidget(self.play_pill)
-        th.addSpacing(8)
-        self.rate_lbl = QLabel("", objectName="brandSub")
+        self.rate_lbl = QLabel("", objectName="meta")
         th.addWidget(self.rate_lbl)
-        th.addSpacing(10)
-        self.status = QLabel(objectName="pill")
-        th.addWidget(self.status)
-        th.addSpacing(8)
-        th.addWidget(button("Manual  F1", "ghost", "Manual de usuario", slot=self.show_manual))
-        v.addWidget(top)
+        self.cons_btn = icon_button("terminal", "Consola", checkable=True)
+        self.cons_btn.toggled.connect(lambda on: self.console_box.setVisible(on))
+        th.addWidget(self.cons_btn)
+        th.addWidget(icon_button("book", "Manual de usuario (F1)", self.show_manual))
+        return top
 
-        body = QHBoxLayout()
-        body.setContentsMargins(0, 0, 0, 0)
-        body.setSpacing(0)
-        v.addLayout(body, 1)
+    def show_tab(self, i: int) -> None:
+        self.stack.setCurrentIndex(i)
+        for k, bt in enumerate(self.tab_btns):
+            bt.setChecked(k == i)
+            bt.setIcon(icon(TABS[k][1], T.TEXT if k == i else T.MUTED, 15))
 
-        side = QFrame(objectName="sidebar")
-        side.setFixedWidth(320)
-        sv = QVBoxLayout(side)
-        sv.setContentsMargins(0, 0, 0, 0)
+    def _build_detail(self) -> QWidget:
+        det = QFrame(objectName="detail")
+        det.setFixedWidth(320)
+        dv = QVBoxLayout(det)
+        dv.setContentsMargins(0, 0, 0, 0)
+        dv.setSpacing(0)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         inner = QWidget()
         iv = QVBoxLayout(inner)
-        iv.setContentsMargins(14, 14, 14, 14)
+        iv.setContentsMargins(16, 16, 16, 12)
         iv.setSpacing(12)
         scroll.setWidget(inner)
-        sv.addWidget(scroll)
-        body.addWidget(side)
+        dv.addWidget(scroll, 1)
+
+        self.note = Note("Sin conexión. Elige un puerto y conéctate.")
+        iv.addWidget(self.note)
         iv.addWidget(self._build_connection())
         iv.addWidget(self._build_mode())
-        iv.addWidget(self._build_live())
+        iv.addLayout(self._build_kpis())
         iv.addWidget(self._build_metrics())
         iv.addStretch(1)
 
-        main = QWidget()
-        mv = QVBoxLayout(main)
-        mv.setContentsMargins(16, 8, 16, 12)
-        mv.setSpacing(8)
-        self.tabs = QTabWidget()
-        self.tabs.setDocumentMode(True)
-        self.tabs.addTab(self._build_response_tab(), "Respuesta")
-        self.robot_tab = RobotTab(self)
-        self.tabs.addTab(self.robot_tab, "Robot")
-        self.routines_tab = RoutinesTab(self)
-        self.tabs.addTab(self.routines_tab, "Rutinas")
-        self.pins_tab = PinsTab(self)
-        self.tabs.addTab(self.pins_tab, "Pines")
-        self.params_tab = ParamsTab(self)
-        self.tabs.addTab(self.params_tab, "Parámetros")
-        cons = button("Consola", "ghost", checkable=True)
-        cons.toggled.connect(lambda on: self.console_box.setVisible(on))
-        self.cons_btn = cons
-        self.tabs.setCornerWidget(cons, Qt.TopRightCorner)
-        mv.addWidget(self.tabs, 1)
-        mv.addWidget(self._build_console())
-        body.addWidget(main, 1)
-        self._set_status("idle")
+        bar = QFrame(objectName="estopBar")
+        bl = QVBoxLayout(bar)
+        bl.setContentsMargins(10, 8, 10, 10)
+        es = QPushButton("  Paro de emergencia", objectName="estop")
+        es.setIcon(icon("octagon", T.ERR, 17))
+        es.setIconSize(QSize(17, 17))
+        es.setCursor(Qt.PointingHandCursor)
+        es.setToolTip("Espacio o Esc, en cualquier modo")
+        es.clicked.connect(self.emergency_stop)
+        h = QHBoxLayout()
+        h.addWidget(es, 1)
+        bl.addLayout(h)
+        dv.addWidget(bar)
+        return det
 
     def _build_connection(self) -> QWidget:
         f, lay = card("Conexión")
-        row = QHBoxLayout()
-        row.setSpacing(6)
+        r1 = QHBoxLayout()
+        r1.setSpacing(6)
         self.port_cb = QComboBox()
         self.port_cb.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
-        row.addWidget(self.port_cb, 1)
-        row.addWidget(button("↻", "ghost", "Buscar puertos", slot=self.refresh_ports))
-        w = QWidget()
-        w.setLayout(row)
-        row.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(field("Puerto", w))
+        r1.addWidget(self.port_cb, 1)
+        r1.addWidget(icon_button("refresh", "Buscar puertos", self.refresh_ports))
+        lay.addLayout(r1)
         g = QHBoxLayout()
         g.setSpacing(8)
         self.baud_cb = QComboBox()
@@ -276,13 +342,14 @@ class MainWindow(QMainWindow):
                                  "(sin punto = ms); si no, el reloj de la PC.")
         g.addWidget(field("Tiempo", self.tmode_cb), 1)
         lay.addLayout(g)
-        r2 = QHBoxLayout()
-        r2.setSpacing(6)
-        self.conn_btn = button("Conectar", "primary", slot=self.toggle_connection)
-        r2.addWidget(self.conn_btn, 1)
-        r2.addWidget(button("Info", "", "Pide a la STM32 su versión de firmware (?)",
-                            slot=lambda: self.send_cmd(P.cmd_info())))
-        lay.addLayout(r2)
+        self.conn_btn = button("Conectar", "primary", slot=self.toggle_connection, ico="plug")
+        info = button("Info", "", "Pide a la STM32 su versión de firmware (?)",
+                      slot=lambda: self.send_cmd(P.cmd_info()), ico="info")
+        h = QHBoxLayout()
+        h.setSpacing(6)
+        h.addWidget(self.conn_btn, 1)
+        h.addWidget(info)
+        lay.addLayout(h)
         self.conn_hint = muted("")
         self.conn_hint.setVisible(False)
         lay.addWidget(self.conn_hint)
@@ -290,91 +357,63 @@ class MainWindow(QMainWindow):
 
     def _build_mode(self) -> QWidget:
         f, lay = card("Modo")
-        seg = QHBoxLayout()
-        seg.setSpacing(0)
-        self.mode_btns = []
-        for i, (txt, obj) in enumerate([("Auto", "segL"), ("Manual", "seg3"), ("Evasión", "segR")]):
-            b = QPushButton(txt, objectName=obj, checkable=True)
-            b.setToolTip(f"Ctrl+{i + 1}")
-            b.clicked.connect(lambda _c=False, m=i: self.set_mode(m))
-            seg.addWidget(b, 1)
-            self.mode_btns.append(b)
-        self.mode_btns[0].setChecked(True)
-        lay.addLayout(seg)
+        self.mode_seg = Segmented(["Automático", "Manual", "Evasión"], ["Ctrl+1", "Ctrl+2", "Ctrl+3"])
+        self.mode_seg.changed.connect(self.set_mode)
+        lay.addWidget(self.mode_seg)
         self.mode_pages = []
 
-        # Auto
+        # Automático
         a = QWidget()
         al = QVBoxLayout(a)
-        al.setContentsMargins(0, 4, 0, 0)
+        al.setContentsMargins(0, 2, 0, 0)
         al.setSpacing(8)
-        rr = QHBoxLayout()
-        rr.setSpacing(6)
         self.ref_spin = QDoubleSpinBox()
         self.ref_spin.setRange(-1e6, 1e6)
         self.ref_spin.setDecimals(3)
         self.ref_spin.setValue(1.0)
         self.ref_spin.setSingleStep(0.1)
         self.ref_spin.lineEdit().returnPressed.connect(self.send_reference)
-        rr.addWidget(self.ref_spin, 1)
-        rr.addWidget(button("Enviar", "primary", slot=self.send_reference))
+        rr = row(self.ref_spin, button("Enviar", "primary", slot=self.send_reference, ico="send"))
         rw = QWidget()
         rw.setLayout(rr)
-        rr.setContentsMargins(0, 0, 0, 0)
         al.addWidget(field("Referencia r", rw))
-        quick = QHBoxLayout()
-        quick.setSpacing(6)
-        quick.addWidget(button("r = 0", "", slot=lambda: self.send_reference(0.0)), 1)
-        quick.addWidget(button("Invertir", "", slot=lambda: self.send_reference(-self.ref_spin.value())), 1)
-        quick.addWidget(button("Paro", "danger", slot=self.emergency_stop), 1)
-        al.addLayout(quick)
-        al.addWidget(muted("El modelo de control todavía está pendiente: la STM32 decide qué hace con r."))
+        al.addLayout(row(button("r = 0", "", slot=lambda: self.send_reference(0.0)),
+                         button("Invertir", "", slot=lambda: self.send_reference(-self.ref_spin.value())),
+                         None))
+        al.addWidget(muted("El modelo de control está pendiente: la STM32 decide qué hace con r."))
         self.mode_pages.append(a)
         lay.addWidget(a)
 
         # Manual
         m = QWidget()
         ml = QVBoxLayout(m)
-        ml.setContentsMargins(0, 4, 0, 0)
+        ml.setContentsMargins(0, 2, 0, 0)
         ml.setSpacing(10)
-        pad_row = QHBoxLayout()
-        pad_row.addStretch(1)
         self.dpad = DPad(self.emergency_stop)
-        pad_row.addWidget(self.dpad)
-        pad_row.addStretch(1)
-        ml.addLayout(pad_row)
-        sp = QHBoxLayout()
-        sp.addWidget(QLabel("Velocidad", objectName="muted"))
+        ml.addLayout(row(None, self.dpad, None))
         self.speed = QSlider(Qt.Horizontal)
         self.speed.setRange(5, 100)
         self.speed.setValue(50)
         self.speed.setFocusPolicy(Qt.NoFocus)
-        sp.addWidget(self.speed, 1)
         self.speed_lbl = QLabel("50 %", objectName="muted")
-        self.speed_lbl.setFixedWidth(40)
+        self.speed_lbl.setFixedWidth(38)
+        self.speed_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.speed.valueChanged.connect(lambda x: self.speed_lbl.setText(f"{x} %"))
-        sp.addWidget(self.speed_lbl)
-        ml.addLayout(sp)
-        rec_row = QHBoxLayout()
-        rec_row.setSpacing(6)
-        self.rec_btn = button("●  REC", "rec", "Graba una rutina con lo que manejes (Ctrl+R)",
-                              slot=self.toggle_record, checkable=True)
-        rec_row.addWidget(self.rec_btn, 1)
-        rec_row.addWidget(button("▶ Rutina", "play", "Reproduce la rutina seleccionada en la pestaña Rutinas (F5)",
-                                 slot=lambda: self.routines_tab.play()), 1)
-        ml.addLayout(rec_row)
+        ml.addLayout(row(QLabel("Velocidad", objectName="muted"), self.speed, self.speed_lbl, spacing=10))
+        self.rec_btn = button("Grabar", "rec", "Graba una rutina con lo que manejes (Ctrl+R)",
+                              slot=self.toggle_record, checkable=True, ico="rec")
+        ml.addLayout(row(self.rec_btn,
+                         button("Rutina", "play", "Reproduce la rutina seleccionada en la pestaña Rutinas (F5)",
+                                slot=lambda: self.routines_tab.play(), ico="play")))
         ml.addWidget(muted("W A S D o flechas · Espacio = paro · Ctrl+R = grabar"))
         self.mode_pages.append(m)
         lay.addWidget(m)
-        m.setVisible(False)
 
         # Evasión
         e = QWidget()
         el = QVBoxLayout(e)
-        el.setContentsMargins(0, 4, 0, 0)
+        el.setContentsMargins(0, 2, 0, 0)
         el.setSpacing(8)
-        g = QHBoxLayout()
-        g.setSpacing(8)
         self.ev_stop = QDoubleSpinBox()
         self.ev_stop.setRange(2, 400)
         self.ev_stop.setDecimals(0)
@@ -383,92 +422,96 @@ class MainWindow(QMainWindow):
         self.ev_slow.setRange(2, 400)
         self.ev_slow.setDecimals(0)
         self.ev_slow.setSuffix(" cm")
+        g = QHBoxLayout()
+        g.setSpacing(8)
         g.addWidget(field("Frenar a", self.ev_stop), 1)
-        g.addWidget(field("Bajar vel. a", self.ev_slow), 1)
+        g.addWidget(field("Bajar velocidad a", self.ev_slow), 1)
         el.addLayout(g)
         self.ev_stop.editingFinished.connect(lambda: self._ev_param("d_stop", self.ev_stop.value()))
         self.ev_slow.editingFinished.connect(lambda: self._ev_param("d_slow", self.ev_slow.value()))
-        er = QHBoxLayout()
-        er.setSpacing(6)
-        er.addWidget(button("Iniciar", "play", "Manda M,2: la STM32 evade sola", slot=self.start_avoid), 1)
-        er.addWidget(button("Detener", "danger", slot=self.emergency_stop), 1)
-        el.addLayout(er)
-        el.addWidget(muted("El algoritmo corre en la STM32 con los 4 ultrasónicos. Aquí se activa, "
-                           "se ajusta y se ve en la pestaña Robot."))
+        el.addLayout(row(button("Iniciar", "play", "Manda M,2: la STM32 evade sola", slot=self.start_avoid,
+                                ico="radar"),
+                         button("Detener", "danger", slot=self.emergency_stop, ico="stop")))
+        el.addWidget(muted("La STM32 esquiva sola con los 4 ultrasónicos; aquí se activa y se ajusta. "
+                           "Los obstáculos de la pista son aleatorios."))
         self.mode_pages.append(e)
         lay.addWidget(e)
-        e.setVisible(False)
+        self._show_mode_page(0)
         return f
 
-    def _build_live(self) -> QWidget:
-        f, lay = card("En vivo")
+    def _show_mode_page(self, mode: int) -> None:
+        self.mode_seg.set(mode)
+        for i, p in enumerate(self.mode_pages):
+            p.setVisible(i == mode)
+
+    def _build_kpis(self) -> QGridLayout:
         g = QGridLayout()
-        g.setHorizontalSpacing(12)
-        g.setVerticalSpacing(10)
-        self.s_r = Stat("Referencia r", T.C_REF)
-        self.s_y = Stat("Salida y", T.C_Y)
-        self.s_u = Stat("Entrada u", T.C_U)
-        self.s_e = Stat("Error e = r − y", T.C_E)
+        g.setSpacing(10)
+        self.s_r = Kpi("Referencia r", T.C_REF)
+        self.s_y = Kpi("Salida y", T.C_Y)
+        self.s_u = Kpi("Entrada u", T.C_U)
+        self.s_e = Kpi("Error e", T.C_E)
         g.addWidget(self.s_r, 0, 0)
         g.addWidget(self.s_y, 0, 1)
         g.addWidget(self.s_u, 1, 0)
         g.addWidget(self.s_e, 1, 1)
-        lay.addLayout(g)
-        return f
+        return g
 
     def _build_metrics(self) -> QWidget:
         f, lay = card("Último escalón")
+        self.metrics_card = f
         g = QGridLayout()
-        g.setHorizontalSpacing(12)
-        g.setVerticalSpacing(10)
-        self.m_os = Stat("Sobreimpulso Mp", T.TEXT)
-        self.m_tr = Stat("Subida tr (10–90 %)", T.TEXT)
-        self.m_ts = Stat("Asentamiento ts (2 %)", T.TEXT)
-        self.m_ess = Stat("Error estacionario", T.TEXT)
-        for i, s in enumerate([self.m_os, self.m_tr, self.m_ts, self.m_ess]):
-            s.v.setStyleSheet("font-size: 15px;")
-            g.addWidget(s, i // 2, i % 2)
+        g.setHorizontalSpacing(14)
+        g.setVerticalSpacing(8)
+        self.m_os = self._mini("Sobreimpulso")
+        self.m_tr = self._mini("Subida 10–90 %")
+        self.m_ts = self._mini("Asentamiento 2 %")
+        self.m_ess = self._mini("Error estac.")
+        for i, w in enumerate([self.m_os, self.m_tr, self.m_ts, self.m_ess]):
+            g.addWidget(w, i // 2, i % 2)
         lay.addLayout(g)
         self.m_hint = muted("Cambia la referencia para medir.")
         lay.addWidget(self.m_hint)
         return f
 
+    @staticmethod
+    def _mini(label: str) -> Kpi:
+        k = Kpi(label)
+        k.setStyleSheet("QFrame#kpi { background: transparent; }")
+        k.layout().setContentsMargins(0, 0, 0, 0)
+        k.label.setStyleSheet("font-size: 12px;")
+        k.value.setStyleSheet("font-size: 16px; font-weight: 500;")
+        return k
+
     def _build_response_tab(self) -> QWidget:
         w = QWidget()
         v = QVBoxLayout(w)
-        v.setContentsMargins(0, 8, 0, 0)
-        v.setSpacing(10)
-        h = QHBoxLayout()
-        h.setSpacing(6)
-        h.addWidget(QLabel("Respuesta del sistema", objectName="h2"))
-        h.addStretch(1)
-        h.addWidget(QLabel("Ventana", objectName="muted"))
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(12)
+        self.resp_note = Note("Esperando datos del lazo de control.")
+        self.resp_note.setWordWrap(False)
         self.win_spin = QSpinBox()
         self.win_spin.setRange(1, 600)
         self.win_spin.setValue(10)
         self.win_spin.setSuffix(" s")
-        self.win_spin.setFixedWidth(72)
-        h.addWidget(self.win_spin)
-        h.addSpacing(6)
+        self.win_spin.setFixedWidth(70)
         self.err_chk = QCheckBox("Error")
         self.err_chk.toggled.connect(self._toggle_error)
-        h.addWidget(self.err_chk)
         self.auto_chk = QCheckBox("Auto-escala")
         self.auto_chk.setChecked(True)
         self.auto_chk.toggled.connect(self._autoscale_changed)
-        h.addWidget(self.auto_chk)
-        h.addSpacing(6)
-        self.pause_btn = button("Pausar", "ghost", checkable=True)
+        self.pause_btn = button("Pausar", "ghost", checkable=True, ico="pause")
         self.pause_btn.toggled.connect(self._pause)
-        h.addWidget(self.pause_btn)
-        h.addWidget(button("Limpiar", "ghost", slot=self.clear_data))
-        h.addWidget(button("Exportar CSV", "ghost", slot=self.export_csv))
-        h.addWidget(button("Imagen", "ghost", "Guarda las gráficas como PNG", slot=self.export_png))
-        v.addLayout(h)
+        v.addLayout(row(self.resp_note, None, QLabel("Ventana", objectName="muted"), self.win_spin, 8,
+                        self.err_chk, self.auto_chk, 8, self.pause_btn,
+                        button("Limpiar", "ghost", slot=self.clear_data, ico="eraser"),
+                        button("CSV", "ghost", "Exportar datos a CSV", slot=self.export_csv, ico="download"),
+                        button("PNG", "ghost", "Guardar las gráficas como imagen", slot=self.export_png,
+                               ico="image")))
 
-        pg.setConfigOptions(antialias=True, background=T.BG_BASE, foreground=(230, 230, 230, 184))
+        pg.setConfigOptions(antialias=True, background=T.BG_SURFACE, foreground=(161, 161, 170))
         frame, fl = card()
-        fl.setContentsMargins(6, 6, 6, 6)
+        fl.setContentsMargins(8, 10, 12, 8)
         self.glw = pg.GraphicsLayoutWidget()
         self.glw.setBackground(T.BG_SURFACE)
         fl.addWidget(self.glw)
@@ -478,60 +521,74 @@ class MainWindow(QMainWindow):
         self.p1.setDownsampling(auto=True, mode="peak")
         self.leg1 = legend(self.p1)
         self.leg1.setColumnCount(3)
-        self.c_r = self.p1.plot(name="Referencia r", pen=pg.mkPen(T.C_REF, width=1.6, style=Qt.DashLine))
-        self.c_y = self.p1.plot(name="Salida y", pen=pg.mkPen(T.C_Y, width=2))
-        self.c_e = pg.PlotDataItem(pen=pg.mkPen(T.C_E, width=1.2))
+        self.c_r = self.p1.plot(name="Referencia r", pen=pg.mkPen(T.C_REF, width=1.5, style=Qt.DashLine))
+        self.c_y = self.p1.plot(name="Salida y", pen=pg.mkPen(T.C_Y, width=2.2))
+        self.c_e = pg.PlotDataItem(pen=pg.mkPen(T.C_E, width=1.3))
         self.p2 = self.glw.addPlot(row=1, col=0)
         style_plot(self.p2, "u", "tiempo [s]")
         self.p2.setClipToView(True)
         self.p2.setDownsampling(auto=True, mode="peak")
         legend(self.p2)
-        self.c_u = self.p2.plot(name="Entrada u", pen=pg.mkPen(T.C_U, width=1.8))
+        self.c_u = self.p2.plot(name="Entrada u", pen=pg.mkPen(T.C_U, width=2),
+                                fillLevel=0, brush=pg.mkBrush(251, 146, 60, 28))
         self.p2.setXLink(self.p1)
         self.glw.ci.layout.setRowStretchFactor(0, 3)
         self.glw.ci.layout.setRowStretchFactor(1, 2)
-        self.glw.ci.layout.setSpacing(8)
+        self.glw.ci.layout.setSpacing(10)
         v.addWidget(frame, 1)
         return w
 
     def _build_console(self) -> QWidget:
-        self.console_box, lay = card()
-        lay.setContentsMargins(10, 8, 10, 10)
+        self.console_box = QWidget()
+        lay = QVBoxLayout(self.console_box)
+        lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(6)
         self.console = QPlainTextEdit(objectName="console")
         self.console.setReadOnly(True)
         self.console.setMaximumBlockCount(3000)
-        self.console.setFixedHeight(150)
+        self.console.setFixedHeight(140)
         lay.addWidget(self.console)
-        row = QHBoxLayout()
         self.cmd = QLineEdit()
-        self.cmd.setPlaceholderText("Comando manual para la STM32 (ej. R,2.5 · K,kp,1.5 · ?) y Enter")
+        self.cmd.setPlaceholderText("Comando para la STM32 (ej. R,2.5 · K,kp,1.5 · ?) y Enter")
         self.cmd.returnPressed.connect(self._send_raw)
-        row.addWidget(self.cmd, 1)
-        self.show_tx = QCheckBox("Mostrar TX")
-        row.addWidget(self.show_tx)
-        self.show_tel = QCheckBox("Mostrar TEL")
-        row.addWidget(self.show_tel)
-        lay.addLayout(row)
+        self.show_tx = QCheckBox("TX")
+        self.show_tx.setToolTip("Mostrar lo que manda la GUI")
+        self.show_tel = QCheckBox("TEL")
+        self.show_tel.setToolTip("Mostrar las líneas de telemetría")
+        lay.addLayout(row(self.cmd, self.show_tx, self.show_tel, spacing=10))
         self.console_box.setVisible(False)
         return self.console_box
 
     # ================================================================ estado / log
     def _set_status(self, kind: str, text: str = "") -> None:
-        colors = {"idle": T.H_DIM, "busy": T.WARN, "ok": T.OK, "warn": T.WARN, "err": T.ERR}
-        labels = {"idle": "Desconectado", "busy": "Conectando…", "ok": "Conectado",
-                  "warn": "Sin datos", "err": "Error"}
-        self.status.setText(f'<span style="color:{colors[kind]}">●</span>&nbsp; {text or labels[kind]}')
+        labels = {"idle": "Desconectado", "busy": "Conectando…", "ok": "En vivo",
+                  "warn": "Sin datos recientes", "err": "Error"}
+        colors = {"idle": T.MUTED, "busy": T.WARN, "ok": T.OK, "warn": T.WARN, "err": T.ERR}
         self._status_kind = kind
+        self._status_text = text or labels[kind]
+        self._status_color = colors[kind]
+        self._render_status()
+
+    def _render_status(self) -> None:
+        dot = self._status_color
+        if self._status_kind == "ok" and self._pulse:
+            dot = "#2f6b45"
+        self.status.setText(f'<span style="color:{dot}">●</span>&nbsp;'
+                            f'<span style="color:{self._status_color}">{self._status_text}</span>')
+
+    def _pulse_tick(self) -> None:
+        self._pulse = not self._pulse
+        if self._status_kind == "ok":
+            self._render_status()
 
     def log(self, kind: str, text: str, force: bool = False) -> None:
         if kind == "tx" and not force and not self.show_tx.isChecked():
             return
-        col = {"rx": T.H_TEXT_2, "tx": T.C_Y, "sys": T.H_MUTED, "err": T.ERR}.get(kind, T.H_TEXT_2)
+        col = {"rx": T.H_TEXT_2, "tx": T.C_Y, "sys": T.MUTED, "err": T.ERR}.get(kind, T.H_TEXT_2)
         prefix = {"rx": "←", "tx": "→", "sys": "·", "err": "!"}.get(kind, " ")
         ts = time.strftime("%H:%M:%S")
         safe = text.replace("&", "&amp;").replace("<", "&lt;").replace("\n", "<br>&nbsp;&nbsp;")
-        self.console.appendHtml(f'<span style="color:{T.H_DIM}">{ts}</span> '
+        self.console.appendHtml(f'<span style="color:{T.FAINT}">{ts}</span> '
                                 f'<span style="color:{col}">{prefix} {safe}</span>')
         if kind == "err" and not self.cons_btn.isChecked():
             self.cons_btn.setChecked(True)
@@ -543,9 +600,36 @@ class MainWindow(QMainWindow):
     def show_manual(self) -> None:
         ManualDialog(self).exec()
 
+    def _update_note(self) -> None:
+        """La línea de estado de arriba de la columna (oa_note)."""
+        if not self.link:
+            if self.reconnect_timer.isActive():
+                self.note.set(f"{b('Reconectando')} · se cayó el Bluetooth", "warn")
+            else:
+                self.note.set("Sin conexión. Elige un puerto y conéctate.", "idle")
+            return
+        if not self.link.connected:
+            self.note.set(f"{b('Conectando')} · con Bluetooth tarda unos segundos", "warn")
+            return
+        mode = {0: "automático", 1: "manual", 2: "evasión"}[self.mode]
+        if self.recorder.active:
+            self.note.set(f"{b('Grabando rutina')} · {self.recorder.elapsed(time.perf_counter()):.1f} s", "err")
+        elif self.player is not None:
+            what = "esperando: obstáculo enfrente" if self.play_hold else self.play_name
+            self.note.set(f"{b('Reproduciendo')} · {what}", "warn" if self.play_hold else "ok")
+        elif self.onboard_running:
+            self.note.set(f"{b('Rutina en la STM32')} · modo {mode}", "ok")
+        elif self._status_kind == "warn":
+            self.note.set(f"{b('Conectado')} · la STM32 no manda datos", "warn")
+        else:
+            self.note.set(f"{b('En vivo')} · modo {mode}", "ok")
+
     # ================================================================ ctx para las pestañas
     def is_connected(self) -> bool:
         return bool(self.link and self.link.connected)
+
+    def is_demo(self) -> bool:
+        return isinstance(self.link, DemoLink)
 
     def send_cmd(self, text: str) -> bool:
         if self.is_connected():
@@ -589,6 +673,19 @@ class MainWindow(QMainWindow):
         self.routines_tab.refresh_list()
         self.log("sys", f"Carpeta de datos: {storage.data_dir()}")
 
+    def new_track(self, seed: int | None = None) -> None:
+        """Modo demo: genera otra pista con obstáculos aleatorios."""
+        if not self.is_demo():
+            return
+        self.track_seed = seed if seed is not None else int(time.time() * 1000) % 100000
+        self.settings.setValue("track_seed", self.track_seed)
+        self.send_cmd(f"SIM,TRACK,{self.track_seed}\n")
+        boxes = make_track(self.track_seed)
+        self.robot_tab.set_arena(make_walls(boxes), START_POSE, boxes, self.track_seed)
+        self.robot_tab.odo.reset()
+        self.robot_tab.clear_trail()
+        self.robot_tab.hold()
+
     # ================================================================ puertos
     def refresh_ports(self) -> None:
         current = self.port_cb.currentData()
@@ -597,7 +694,7 @@ class MainWindow(QMainWindow):
         self.port_cb.clear()
         for p in ports:
             self.port_cb.addItem(p.label, p.device)
-        self.port_cb.addItem("Demo — STM32 simulada (sin hardware)", DEMO_PORT)
+        self.port_cb.addItem("Demo — STM32 y robot simulados", DEMO_PORT)
         idx = self.port_cb.findData(current) if current else -1
         self.port_cb.setCurrentIndex(idx if idx >= 0 else 0)
         self.port_cb.blockSignals(False)
@@ -620,6 +717,14 @@ class MainWindow(QMainWindow):
             self.refresh_ports()
 
     # ================================================================ conexión
+    def _conn_button(self, state: str) -> None:
+        text, kind, ico = {"idle": ("Conectar", "primary", "plug"), "busy": ("Cancelar", "", "stop"),
+                           "on": ("Desconectar", "", "unplug")}[state]
+        self.conn_btn.setText(" " + text)
+        self.conn_btn.setObjectName(kind)
+        self.conn_btn.setIcon(icon(ico, T.BG_BASE if kind == "primary" else T.MUTED))
+        restyle(self.conn_btn)
+
     def toggle_connection(self) -> None:
         if self.link and self.link.alive:
             self.reconnect_left = 0
@@ -629,7 +734,7 @@ class MainWindow(QMainWindow):
             self.reconnect_timer.stop()
             self.reconnect_left = 0
             self._set_status("idle")
-            self.conn_btn.setText("Conectar")
+            self._conn_button("idle")
         else:
             self.connect_link()
 
@@ -641,7 +746,7 @@ class MainWindow(QMainWindow):
         unit = "auto" if tmode in ("auto", "pc") else tmode
         if port == DEMO_PORT:
             self.link = DemoLink(unit)
-            self.robot_tab.set_arena(WALLS, START_POSE)
+            self.device_lbl.setText("Demo · robot simulado")
         else:
             try:
                 baud = baud or int(self.baud_cb.currentText())
@@ -651,6 +756,7 @@ class MainWindow(QMainWindow):
             self.link = SerialLink(port, baud, unit)
             self.robot_tab.set_arena(None, None)
             self.last_port = (port, baud)
+            self.device_lbl.setText(f"{port} · {baud} baud")
         if not keep_data:
             self.clear_data()
             self.robot_tab.odo.reset()
@@ -658,10 +764,9 @@ class MainWindow(QMainWindow):
         self.link.start()
         self._synced = False
         self.was_connected = False
-        self.conn_btn.setText("Cancelar")
-        self.conn_btn.setObjectName("")
-        restyle(self.conn_btn)
+        self._conn_button("busy")
         self._set_status("busy")
+        self.robot_tab.set_demo(port == DEMO_PORT)
         self._save()
 
     def disconnect_link(self) -> None:
@@ -677,11 +782,10 @@ class MainWindow(QMainWindow):
         self.link = None
         self.logger.stop()
         self.paced.clear()
-        self.conn_btn.setText("Conectar")
-        self.conn_btn.setObjectName("primary")
-        restyle(self.conn_btn)
+        self._conn_button("idle")
         self._set_status("idle")
         self.rate_lbl.setText("")
+        self.robot_tab.set_demo(False)
 
     def _try_reconnect(self) -> None:
         if self.link and self.link.alive:
@@ -690,10 +794,10 @@ class MainWindow(QMainWindow):
         if self.reconnect_left <= 0 or not self.last_port:
             self.reconnect_timer.stop()
             self._set_status("err", "Sin conexión")
-            self.conn_btn.setText("Conectar")
+            self._conn_button("idle")
             return
         self.reconnect_left -= 1
-        self._set_status("busy", f"Reconectando… ({5 - self.reconnect_left}/5)")
+        self._set_status("busy", f"Reconectando {5 - self.reconnect_left}/5")
         self.connect_link(*self.last_port, keep_data=True)
 
     # ================================================================ modos y comandos
@@ -703,10 +807,7 @@ class MainWindow(QMainWindow):
             if self.recorder.active:
                 self.toggle_record()
         self.mode = mode
-        for i, b in enumerate(self.mode_btns):
-            b.setChecked(i == mode)
-        for i, p in enumerate(self.mode_pages):
-            p.setVisible(i == mode)
+        self._show_mode_page(mode)
         self.keyfilter.keys.clear()
         self.send(P.cmd_stop())
         self.send(P.cmd_mode(mode))
@@ -729,7 +830,7 @@ class MainWindow(QMainWindow):
             self.send(P.cmd_mode(P.MODE_AVOID))
         self._ev_param("d_stop", self.ev_stop.value())
         self._ev_param("d_slow", self.ev_slow.value())
-        self.tabs.setCurrentWidget(self.robot_tab)
+        self.show_tab(1)
 
     def _ev_param(self, name: str, val: float) -> None:
         self.params_tab.set_value(name, val)
@@ -758,21 +859,44 @@ class MainWindow(QMainWindow):
         else:
             self.log("sys", "No conectado.")
 
-    def _manual_input(self) -> tuple[float, float, bool]:
+    def _manual_input(self) -> tuple[float, float, set[str]]:
         keys = self.dpad.pressed() | self.keyfilter.keys
         s = self.speed.value() / 100.0
         v = s * ((1 if "up" in keys else 0) - (1 if "down" in keys else 0))
         w = s * ((1 if "left" in keys else 0) - (1 if "right" in keys else 0))
-        return v, w, bool(keys)
+        return v, w, keys
+
+    def front_distance(self) -> float:
+        order = self.us_order()
+        ds = [self.robot_tab.dist[i] for i in order[:2] if i is not None]
+        ds = [d for d in ds if math.isfinite(d)]
+        return min(ds) if ds else math.inf
 
     def _drive_tick(self) -> None:
         now = time.perf_counter()
+        v_in, w_in, keys = self._manual_input()
+        self.dpad.light(keys if self.mode == P.MODE_MANUAL else set())
         if self.player is not None:
-            v_in, w_in, touched = self._manual_input()
-            if touched:
+            if keys:
                 self.stop_playback(user=True)
                 self.log("sys", "Reproducción detenida: tomaste el control manual.")
                 return
+            hold = (self.routines_tab.safe.isChecked()
+                    and self.front_distance() < self.param("d_stop", 25))
+            if hold:  # obstáculo enfrente: la rutina espera (el tiempo no avanza)
+                self.play_t0 += 0.05 if not self.play_hold else now - self._last_drive_tick
+                self.play_hold = True
+                self._send_drive(0.0, 0.0, now)
+                self.play_pill.setObjectName("warnPill")
+                restyle(self.play_pill)
+                self.play_pill.setText("Obstáculo · esperando")
+                self._last_drive_tick = now
+                return
+            if self.play_hold:
+                self.play_hold = False
+                self.play_pill.setObjectName("playPill")
+                restyle(self.play_pill)
+            self._last_drive_tick = now
             res = self.player.at(now - self.play_t0)
             if res is None:
                 self.stop_playback()
@@ -781,19 +905,18 @@ class MainWindow(QMainWindow):
             i, v, w = res
             el = now - self.play_t0
             self.routines_tab.set_progress(el / self.player.total,
-                                           f"PC: segmento {i + 1}/{len(self.player.segs)} · "
+                                           f"PC · segmento {i + 1}/{len(self.player.segs)} · "
                                            f"{fmt_dur(el)} / {fmt_dur(self.player.total)}", i)
-            self.play_pill.setText(f"▶  {self.play_name}  {el:.1f}/{self.player.total:.1f} s")
+            self.play_pill.setText(f"{self.play_name} · {el:.1f}/{self.player.total:.1f} s")
             self._send_drive(v, w, now)
             return
         if self.mode != P.MODE_MANUAL:
             return
-        v, w, _ = self._manual_input()
         if self.recorder.active:
-            self.recorder.add(now, v, w)
-            self.rec_pill.setText(f"●  REC  {self.recorder.elapsed(now):.1f} s")
+            self.recorder.add(now, v_in, w_in)
+            self.rec_pill.setText(f"REC  {self.recorder.elapsed(now):.1f} s")
         if self.is_connected():
-            self._send_drive(v, w, now)
+            self._send_drive(v_in, w_in, now)
 
     def _send_drive(self, v: float, w: float, now: float) -> None:
         changed = self.last_drive != (v, w)
@@ -815,11 +938,13 @@ class MainWindow(QMainWindow):
         if not self.is_connected():
             self.log("sys", "Grabando sin conexión: se guarda lo que manejes aunque el robot no se mueva.")
         self.rec_btn.setChecked(True)
+        self.rec_btn.setText(" Detener")
+        self.rec_btn.setIcon(icon("stop", T.BG_BASE))
         self.routines_tab.set_recording(True)
         self.rec_pill.setVisible(True)
         if self.params_tab.countdown.isChecked():
             self.countdown_left = 3
-            self.rec_pill.setText("●  Grabando en 3…")
+            self.rec_pill.setText("Grabando en 3…")
             self.countdown_timer.start()
         else:
             self._begin_record()
@@ -827,21 +952,23 @@ class MainWindow(QMainWindow):
     def _countdown_tick(self) -> None:
         self.countdown_left -= 1
         if self.countdown_left > 0:
-            self.rec_pill.setText(f"●  Grabando en {self.countdown_left}…")
+            self.rec_pill.setText(f"Grabando en {self.countdown_left}…")
         else:
             self.countdown_timer.stop()
             self._begin_record()
 
     def _begin_record(self) -> None:
         self.recorder.start(time.perf_counter())
-        self.rec_pill.setText("●  REC  0.0 s")
-        self.log("sys", "Grabando rutina… maneja en modo manual y vuelve a pulsar REC para terminar.")
+        self.rec_pill.setText("REC  0.0 s")
+        self.log("sys", "Grabando rutina… maneja en modo manual y vuelve a pulsar Grabar para terminar.")
 
     def _stop_record(self) -> None:
         self.countdown_timer.stop()
         was_counting = self.countdown_left > 0
         self.countdown_left = 0
         self.rec_btn.setChecked(False)
+        self.rec_btn.setText(" Grabar")
+        self.rec_btn.setIcon(icon("rec", T.ERR))
         self.routines_tab.set_recording(False)
         self.rec_pill.setVisible(False)
         if was_counting or not self.recorder.active:
@@ -864,7 +991,7 @@ class MainWindow(QMainWindow):
         r = R.Routine(name=name.strip() or default, segments=segs, speed_pct=self.speed.value(),
                       path=[list(p) for p in self.recorder.path], encoders=[list(e) for e in self.recorder.encoders])
         self.routines_tab.add_recorded(r)
-        self.tabs.setCurrentWidget(self.routines_tab)
+        self.show_tab(2)
         self.log("sys", f"Rutina guardada: {r.file}")
 
     # ================================================================ reproducción
@@ -878,7 +1005,11 @@ class MainWindow(QMainWindow):
             self.set_mode(P.MODE_MANUAL)
         self.player = R.Player(segs)
         self.play_t0 = time.perf_counter()
+        self._last_drive_tick = self.play_t0
+        self.play_hold = False
         self.play_name = name
+        self.play_pill.setObjectName("playPill")
+        restyle(self.play_pill)
         self.play_pill.setVisible(True)
         self.last_drive = None
         self.log("sys", f"Reproduciendo «{name}» desde la PC ({fmt_dur(self.player.total)}).")
@@ -889,6 +1020,7 @@ class MainWindow(QMainWindow):
                 self.send(P.cmd_routine_abort())
             return
         self.player = None
+        self.play_hold = False
         self.play_pill.setVisible(False)
         self.send(P.cmd_drive(0, 0))
         self.last_drive = (0.0, 0.0)
@@ -899,21 +1031,19 @@ class MainWindow(QMainWindow):
             QMessageBox.information(self, "Subir rutina", "Conéctate primero.")
             return False
         lines = [P.cmd_routine_clear()] + [P.cmd_routine_add(s.v, s.w, s.dt * 1000) for s in segs]
+        lines.append(P.cmd_param("r_safe", 1 if self.routines_tab.safe.isChecked() else 0))
         self.send_paced(lines)
         self.onboard_n = len(segs)
-        secs = len(lines) * 0.035
-        self.log("sys", f"Subiendo «{name}» a la STM32: {len(segs)} segmentos (~{secs:.1f} s).")
+        self.log("sys", f"Subiendo «{name}» a la STM32: {len(segs)} segmentos (~{len(lines) * 0.035:.1f} s).")
         self.routines_tab.set_progress(0, f"Subiendo {len(segs)} segmentos…")
         return True
 
     def run_onboard(self, loops: int, n: int) -> None:
+        self.stop_playback()
         if self.mode != P.MODE_MANUAL:
             self.paced.appendleft(P.cmd_mode(P.MODE_MANUAL))
             self.mode = P.MODE_MANUAL
-            for i, b in enumerate(self.mode_btns):
-                b.setChecked(i == self.mode)
-            for i, p in enumerate(self.mode_pages):
-                p.setVisible(i == self.mode)
+            self._show_mode_page(self.mode)
         self.send_paced([P.cmd_routine_run(loops)])
         self.onboard_n = n
         self.onboard_running = True
@@ -922,9 +1052,9 @@ class MainWindow(QMainWindow):
         if ev[0] == "qstep" and self.onboard_n:
             i = ev[1] % self.onboard_n
             self.routines_tab.set_progress((i + 1) / self.onboard_n,
-                                           f"STM32: segmento {i + 1}/{self.onboard_n}", i)
+                                           f"STM32 · segmento {i + 1}/{self.onboard_n}", i)
             self.play_pill.setVisible(True)
-            self.play_pill.setText(f"▶  STM32  {i + 1}/{self.onboard_n}")
+            self.play_pill.setText(f"STM32 · {i + 1}/{self.onboard_n}")
         elif ev[0] == "qend":
             self.onboard_running = False
             self.play_pill.setVisible(False)
@@ -992,6 +1122,7 @@ class MainWindow(QMainWindow):
     def _on_tick(self) -> None:
         now = time.perf_counter()
         self.robot_tab.refresh(now)
+        self._update_note()
         link = self.link
         if link is None:
             return
@@ -1004,8 +1135,8 @@ class MainWindow(QMainWindow):
             self.log("err", err)
             if port_was_serial and was and self.params_tab.autorec.isChecked():
                 self.reconnect_left = 5
-                self._set_status("busy", "Reconectando…")
-                self.conn_btn.setText("Cancelar")
+                self._set_status("busy", "Reconectando")
+                self._conn_button("busy")
                 self.reconnect_timer.start()
             else:
                 self._set_status("err", "Error")
@@ -1019,6 +1150,8 @@ class MainWindow(QMainWindow):
             self.reconnect_timer.stop()
             link.send(P.cmd_mode(self.mode))
             link.send(P.cmd_info())
+            if self.is_demo():
+                self.new_track(self.track_seed)
             if self.params_tab.auto_send.isChecked():
                 self.send_paced([f"K,{n},{v:g}\n" for n, v, _ in self.params_tab.params()])
             if self.params_tab.log_chk.isChecked():
@@ -1028,10 +1161,11 @@ class MainWindow(QMainWindow):
             self.rate_hist.popleft()
         rate = sum(n for _, n in self.rate_hist)
         if link.connected:
-            self.conn_btn.setText("Desconectar")
+            self._conn_button("on")
             if link.stats.rx_lines == 0 or now - link.stats.last_rx > 2.0:
-                self._set_status("warn", "Conectado · sin datos")
-            else:
+                if self._status_kind != "warn":
+                    self._set_status("warn")
+            elif self._status_kind != "ok":
                 self._set_status("ok")
             self.rate_lbl.setText(f"{rate} muestras/s" if rate else "")
 
@@ -1041,22 +1175,25 @@ class MainWindow(QMainWindow):
         self.s_u.set(u)
         self.s_e.set(r - y if math.isfinite(r) and math.isfinite(y) else None)
 
-        if self.paused or self.tabs.currentIndex() != 0:
-            return
-        t, rr, yy, uu = self.buf.view(self.win_spin.value() * 1.05)
-        if len(t) == 0:
-            return
-        self.c_r.setData(t, rr, connect="finite")
-        self.c_y.setData(t, yy, connect="finite")
-        self.c_u.setData(t, uu, connect="finite")
-        if self.err_chk.isChecked():
-            self.c_e.setData(t, rr - yy, connect="finite")
-        t1 = t[-1]
-        self.p1.setXRange(max(0.0, t1 - self.win_spin.value()), max(t1, self.win_spin.value() * 0.02),
-                          padding=0)
-        if self.auto_chk.isChecked():
-            self._fit_y(self.p1, [rr, yy] + ([rr - yy] if self.err_chk.isChecked() else []))
-            self._fit_y(self.p2, [uu])
+        if self.stack.currentIndex() == 0:
+            if self.buf.n:
+                self.resp_note.set(f"{b(f'{rate} muestras/s')} · {self.buf.n} en memoria", "ok" if rate else "idle")
+            if self.paused:
+                return
+            t, rr, yy, uu = self.buf.view(self.win_spin.value() * 1.05)
+            if len(t) == 0:
+                return
+            self.c_r.setData(t, rr, connect="finite")
+            self.c_y.setData(t, yy, connect="finite")
+            self.c_u.setData(t, uu, connect="finite")
+            if self.err_chk.isChecked():
+                self.c_e.setData(t, rr - yy, connect="finite")
+            t1 = t[-1]
+            self.p1.setXRange(max(0.0, t1 - self.win_spin.value()), max(t1, self.win_spin.value() * 0.02),
+                              padding=0)
+            if self.auto_chk.isChecked():
+                self._fit_y(self.p1, [rr, yy] + ([rr - yy] if self.err_chk.isChecked() else []))
+                self._fit_y(self.p2, [uu])
 
     @staticmethod
     def _fit_y(plot: pg.PlotItem, arrays) -> None:
@@ -1084,7 +1221,8 @@ class MainWindow(QMainWindow):
 
     def _pause(self, on: bool) -> None:
         self.paused = on
-        self.pause_btn.setText("Reanudar" if on else "Pausar")
+        self.pause_btn.setText(" Reanudar" if on else " Pausar")
+        self.pause_btn.setIcon(icon("play" if on else "pause", T.MUTED))
         for p in (self.p1, self.p2):
             p.setMouseEnabled(x=on, y=on or not self.auto_chk.isChecked())
 
@@ -1117,8 +1255,8 @@ class MainWindow(QMainWindow):
         with open(path, "w", newline="") as fh:
             wr = csv.writer(fh)
             wr.writerow(["t_s", "r", "y", "u"])
-            for row in zip(t, r, y, u):
-                wr.writerow([f"{v:.6g}" for v in row])
+            for rw in zip(t, r, y, u):
+                wr.writerow([f"{v:.6g}" for v in rw])
         self.log("sys", f"Exportadas {len(t)} muestras a {path}")
 
     def export_png(self) -> None:
@@ -1171,10 +1309,18 @@ def main() -> int:
     app.setApplicationName("Beatrix Control Link")
     app.setApplicationVersion(__version__)
     app.setStyle("Fusion")
+    T.load_fonts()
     app.setStyleSheet(T.QSS)
     pal = app.palette()
     pal.setColor(QPalette.Link, QColor(T.C_Y))
     pal.setColor(QPalette.LinkVisited, QColor(T.C_E))
+    pal.setColor(QPalette.Window, QColor(T.BG_BASE))
+    pal.setColor(QPalette.Base, QColor(T.BG_BASE))
+    pal.setColor(QPalette.Text, QColor(T.TEXT))
+    pal.setColor(QPalette.WindowText, QColor(T.TEXT))
+    pal.setColor(QPalette.Button, QColor(T.BG_BASE))
+    pal.setColor(QPalette.ButtonText, QColor(T.TEXT))
+    pal.setColor(QPalette.Highlight, QColor(T.ACCENT))
     app.setPalette(pal)
     app.setWindowIcon(QIcon(os.path.join(os.path.dirname(__file__), "icon.png")))
     w = MainWindow()

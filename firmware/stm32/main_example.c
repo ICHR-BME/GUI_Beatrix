@@ -63,6 +63,12 @@ static void set_motors(float v, float w)
     (void)left; (void)right;
 }
 
+static uint8_t front_blocked(void)
+{
+    const float d_stop = CtrlLink_Param("d_stop", 25.f);
+    return (!isnan(dist_cm[0]) && dist_cm[0] < d_stop) || (!isnan(dist_cm[1]) && dist_cm[1] < d_stop);
+}
+
 /* Evasión reactiva de ejemplo (la misma lógica que el modo Demo de la GUI). */
 static void avoid_step(float *v, float *w)
 {
@@ -94,6 +100,11 @@ static void control_step(void)
         ctrl.stop = 0;
         integ = 0.f;
         u = 0.f;
+    } else if (CtrlLink_RoutineRunning() && CtrlLink_Param("r_safe", 1.f) > 0.5f && front_blocked()) {
+        /* rutina + obstáculo enfrente (la pista tiene obstáculos aleatorios):
+           se queda quieta y el tiempo de la rutina no avanza hasta que se libere */
+        CtrlLink_RoutineUpdate(0, &v, &w);
+        v = w = 0.f;
     } else if (CtrlLink_RoutineUpdate(TS_MS, &v, &w)) {
         /* rutina grabada corriendo en la STM32: v, w ya vienen llenos */
     } else if (ctrl.mode == CTRL_MODE_MANUAL) {

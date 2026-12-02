@@ -7,12 +7,13 @@ import math
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (QCheckBox, QGridLayout, QHBoxLayout, QLabel, QProgressBar,
-                               QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QCheckBox, QGraphicsRectItem, QGridLayout, QHBoxLayout, QLabel,
+                               QProgressBar, QVBoxLayout, QWidget)
 
 from . import theme as T
 from .robot import Odometry, RobotGeometry, transform
-from .ui_common import Stat, button, card, dist_color, legend, muted, style_plot
+from .ui_common import Kpi, Note, button, card, dist_color, faint, icon_button, legend, scrollable, style_plot
+from .ui_common import b as bold
 
 HC_SR04_HALF_ANGLE = math.radians(15)
 MAX_RANGE_CM = 400.0
@@ -25,14 +26,14 @@ class DistBar(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setHorizontalSpacing(8)
         lay.setVerticalSpacing(3)
-        self.name = QLabel(label, objectName="statKey")
+        self.name = QLabel(label, objectName="kpiLabel")
         self.val = QLabel("—")
-        self.val.setStyleSheet(f"font-family: {T.MONO}; font-weight: 600;")
+        self.val.setStyleSheet("font-weight: 500;")
         self.val.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.bar = QProgressBar()
         self.bar.setRange(0, 200)
         self.bar.setTextVisible(False)
-        self.bar.setFixedHeight(8)
+        self.bar.setFixedHeight(6)
         lay.addWidget(self.name, 0, 0)
         lay.addWidget(self.val, 0, 1)
         lay.addWidget(self.bar, 1, 0, 1, 2)
@@ -45,7 +46,7 @@ class DistBar(QWidget):
         else:
             self.val.setText("—")
             self.bar.setValue(0)
-        self.val.setStyleSheet(f"font-family: {T.MONO}; font-weight: 600; color: {col};")
+        self.val.setStyleSheet(f"font-weight: 500; color: {col};")
         self.bar.setStyleSheet(f"QProgressBar::chunk {{ background: {col}; border-radius: 3px; }}")
 
 
@@ -59,6 +60,8 @@ class RobotTab(QWidget):
         self.trail_y: list[float] = []
         self.dist = [float("nan")] * 4
         self.offset = (0.0, 0.0, 0.0)  # pose inicial en el mapa (demo)
+        self.seed = None
+        self.hold_until = 0.0  # tras Z / pista nueva se ignora la telemetría vieja que ya venía en camino
         self._last_tel = None
 
         h = QHBoxLayout(self)
@@ -66,24 +69,32 @@ class RobotTab(QWidget):
         h.setSpacing(12)
 
         # --- mapa
-        mapcard, ml = card()
-        ml.setContentsMargins(6, 6, 6, 6)
+        left = QWidget()
+        lv = QVBoxLayout(left)
+        lv.setContentsMargins(0, 0, 0, 0)
+        lv.setSpacing(12)
         top = QHBoxLayout()
-        title = QLabel("Mapa (odometría)", objectName="h2")
-        top.addWidget(title)
-        top.addStretch(1)
-        self.follow = QCheckBox("Seguir al robot")
+        top.setSpacing(6)
+        self.note = Note("Sin telemetría. El mapa se mueve cuando la STM32 manda líneas TEL.")
+        self.note.setMinimumWidth(200)
+        top.addWidget(self.note, 1)
+        self.follow = QCheckBox("Seguir")
         self.follow.setChecked(True)
         top.addWidget(self.follow)
         self.beams_chk = QCheckBox("Haces")
         self.beams_chk.setChecked(True)
         top.addWidget(self.beams_chk)
-        top.addWidget(button("Centrar", "ghost", slot=self.center))
-        top.addWidget(button("Limpiar rastro", "ghost", slot=self.clear_trail))
-        top.addWidget(button("Reiniciar odometría", "ghost",
-                             "Pone x, y, θ en cero (y manda Z para poner los encoders en cero)",
-                             slot=self.reset_odometry))
-        ml.addLayout(top)
+        top.addSpacing(6)
+        self.track_btn = button("Nueva pista", "", "Modo demo: obstáculos en posiciones aleatorias, "
+                                "como en la pista real", slot=lambda: self.ctx.new_track(), ico="shuffle")
+        self.track_btn.setVisible(False)
+        top.addWidget(self.track_btn)
+        top.addWidget(icon_button("crosshair", "Centrar en el robot", self.center))
+        top.addWidget(icon_button("eraser", "Borrar el rastro", self.clear_trail))
+        top.addWidget(icon_button("rotate", "Reiniciar odometría (x, y, θ = 0) y mandar Z", self.reset_odometry))
+        lv.addLayout(top)
+        mapcard, ml = card()
+        ml.setContentsMargins(8, 8, 8, 8)
         self.pw = pg.PlotWidget()
         self.pw.setBackground(T.BG_SURFACE)
         self.plot = self.pw.getPlotItem()
@@ -91,26 +102,30 @@ class RobotTab(QWidget):
         self.plot.setAspectLocked(True)
         self.plot.setRange(xRange=(-2.2, 2.2), yRange=(-1.7, 1.7))
         legend(self.plot)
-        self.walls = pg.PlotDataItem(pen=pg.mkPen((180, 180, 180, 120), width=2), connect="pairs")
+        self.walls = pg.PlotDataItem(pen=pg.mkPen((113, 113, 122), width=2), connect="pairs")
         self.plot.addItem(self.walls)
+        self.box_items: list[QGraphicsRectItem] = []
         self.overlay = self.plot.plot(name="Ruta de la rutina", pen=pg.mkPen(T.C_E, width=1.5, style=Qt.DashLine))
         self.trail = self.plot.plot(name="Recorrido", pen=pg.mkPen(T.C_Y, width=2))
         self.beams = [self.plot.plot(pen=pg.mkPen(T.OK, width=1)) for _ in range(4)]
-        self.body = [self.plot.plot(pen=pg.mkPen(T.TEXT, width=1.4)) for _ in self.geom.outline()]
+        self.body = [self.plot.plot(pen=pg.mkPen(T.TEXT, width=1.4),
+                                    fillLevel=None) for _ in self.geom.outline()]
         self.sensor_pts = pg.ScatterPlotItem(size=7, brush=pg.mkBrush(T.C_U), pen=None)
         self.plot.addItem(self.sensor_pts)
         ml.addWidget(self.pw, 1)
-        ml.addWidget(muted("Medidas del robot sacadas de AutonomousVehicle.STEP. Si el robot no manda "
-                           "telemetría (TEL) el mapa no se mueve."))
-        h.addWidget(mapcard, 1)
+        lv.addWidget(mapcard, 1)
+        lv.addWidget(faint("Contorno y sensores del robot tomados de AutonomousVehicle.STEP. "
+                           "Rojo = más cerca que «Frenar a», amarillo = más cerca que «Bajar velocidad a»."))
+        h.addWidget(left, 1)
 
         # --- panel lateral
         side = QWidget()
-        side.setFixedWidth(270)
+        side.setFixedWidth(290)
+        side.setContentsMargins(0, 0, 0, 0)
         sv = QVBoxLayout(side)
         sv.setContentsMargins(0, 0, 0, 0)
         sv.setSpacing(12)
-        dc, dl = card("Distancias (HC-SR04)")
+        dc, dl = card("Distancias", "HC-SR04")
         self.bars = []
         for s in self.geom.sensors:
             b = DistBar(f"{s.label} ({s.name})")
@@ -118,50 +133,68 @@ class RobotTab(QWidget):
             dl.addWidget(b)
         sv.addWidget(dc)
 
-        oc, ol = card("Odometría")
         g = QGridLayout()
-        g.setHorizontalSpacing(12)
-        g.setVerticalSpacing(10)
-        self.s_x = Stat("x [m]", T.TEXT)
-        self.s_y = Stat("y [m]", T.TEXT)
-        self.s_th = Stat("θ [°]", T.TEXT)
-        self.s_d = Stat("Recorrido [m]", T.TEXT)
-        self.s_v = Stat("v [m/s]", T.C_Y)
-        self.s_w = Stat("ω [°/s]", T.C_Y)
+        g.setSpacing(10)
+        self.s_x = Kpi("x", sub="m")
+        self.s_y = Kpi("y", sub="m")
+        self.s_th = Kpi("θ", sub="grados")
+        self.s_d = Kpi("Recorrido", sub="m")
+        self.s_v = Kpi("v", T.C_Y, sub="m/s")
+        self.s_w = Kpi("ω", T.C_Y, sub="°/s")
         for i, s in enumerate([self.s_x, self.s_y, self.s_th, self.s_d, self.s_v, self.s_w]):
-            s.v.setStyleSheet(s.v.styleSheet() + "font-size: 15px;")
             g.addWidget(s, i // 2, i % 2)
-        ol.addLayout(g)
-        sv.addWidget(oc)
+        sv.addLayout(g)
 
         ec, el = card("Sensores crudos")
         g2 = QGridLayout()
-        g2.setHorizontalSpacing(12)
-        g2.setVerticalSpacing(10)
-        self.s_el = Stat("Encoder izq.", T.TEXT_2)
-        self.s_er = Stat("Encoder der.", T.TEXT_2)
-        self.s_yaw = Stat("Yaw IMU [°]", T.TEXT_2)
-        self.s_hz = Stat("Telemetría [Hz]", T.TEXT_2)
+        g2.setHorizontalSpacing(14)
+        g2.setVerticalSpacing(8)
+        self.s_el = self._mini("Encoder izq.")
+        self.s_er = self._mini("Encoder der.")
+        self.s_yaw = self._mini("Yaw IMU")
+        self.s_hz = self._mini("Telemetría")
         for i, s in enumerate([self.s_el, self.s_er, self.s_yaw, self.s_hz]):
-            s.v.setStyleSheet(s.v.styleSheet() + "font-size: 14px;")
             g2.addWidget(s, i // 2, i % 2)
         el.addLayout(g2)
-        self.tel_hint = muted("Sin telemetría todavía.")
-        el.addWidget(self.tel_hint)
         sv.addWidget(ec)
         sv.addStretch(1)
-        h.addWidget(side)
+        h.addWidget(scrollable(side, 298))
 
         self._tel_times: list[float] = []
         self.draw_robot()
 
+    @staticmethod
+    def _mini(label: str) -> Kpi:
+        k = Kpi(label)
+        k.setStyleSheet("QFrame#kpi { background: transparent; }")
+        k.layout().setContentsMargins(0, 0, 0, 0)
+        k.label.setStyleSheet("font-size: 12px;")
+        k.value.setStyleSheet("font-size: 15px; font-weight: 500;")
+        return k
+
     # ------------------------------------------------ API
+    def set_demo(self, on: bool) -> None:
+        self.track_btn.setVisible(on)
+        if not on:
+            self.set_arena(None, None)
+
     def set_geometry(self, geom: RobotGeometry) -> None:
         self.geom = geom
         self.odo.geom = geom
         self.draw_robot()
 
-    def set_arena(self, walls, start_pose) -> None:
+    def set_arena(self, walls, start_pose, boxes=None, seed=None) -> None:
+        for it in self.box_items:
+            self.plot.removeItem(it)
+        self.box_items.clear()
+        self.seed = seed
+        for cx, cy, w, h in boxes or []:
+            it = QGraphicsRectItem(cx - w / 2, cy - h / 2, w, h)
+            it.setBrush(pg.mkBrush(63, 63, 70, 150))
+            it.setPen(pg.mkPen(113, 113, 122, 220, width=0))
+            it.setZValue(-5)
+            self.plot.addItem(it)
+            self.box_items.append(it)
         if walls:
             pts = []
             for a, b in walls:
@@ -190,7 +223,13 @@ class RobotTab(QWidget):
     def pose(self) -> tuple[float, float, float]:
         return self.odo.x, self.odo.y, self.odo.th
 
+    def hold(self, seconds: float = 0.35) -> None:
+        import time as _t
+        self.hold_until = _t.perf_counter() + seconds
+
     def on_telemetry(self, now: float, tel) -> None:
+        if now < self.hold_until:
+            return
         t = tel.t if tel.t is not None else now
         self.odo.update(tel.enc_l, tel.enc_r, tel.yaw_deg, t)
         self.dist = list(tel.dist)
@@ -214,7 +253,15 @@ class RobotTab(QWidget):
         if self._last_tel is None:
             return
         tel = self._last_tel
-        self.tel_hint.setVisible(False)
+        names = {0: "frontal izq.", 1: "frontal der.", 2: "lateral izq.", 3: "lateral der."}
+        cand = [(self.dist[order[i]], names[i]) for i in range(4)
+                if order[i] is not None and math.isfinite(self.dist[order[i]])]
+        if cand:
+            d, where = min(cand)
+            tone = "err" if d < stop else ("warn" if d < slow else "ok")
+            head = {"err": "Obstáculo cerca", "warn": "Precaución", "ok": "Libre"}[tone]
+            extra = f" · pista {self.seed}" if self.seed is not None else ""
+            self.note.set(f"{bold(head)} · lo más cerca: {d:.0f} cm ({where}){extra}", tone)
         self.s_x.set(self.odo.x, "{:+.3f}")
         self.s_y.set(self.odo.y, "{:+.3f}")
         self.s_th.set(math.degrees(self.odo.th), "{:+.1f}")
@@ -223,8 +270,8 @@ class RobotTab(QWidget):
         self.s_w.set(math.degrees(self.odo.w), "{:+.0f}")
         self.s_el.set(tel.enc_l, "{:.0f}")
         self.s_er.set(tel.enc_r, "{:.0f}")
-        self.s_yaw.set(tel.yaw_deg, "{:+.1f}")
-        self.s_hz.set(float(len(self._tel_times)), "{:.0f}")
+        self.s_yaw.set(tel.yaw_deg, "{:+.1f}°")
+        self.s_hz.set(float(len(self._tel_times)), "{:.0f} Hz")
         self.trail.setData(self.trail_x, self.trail_y)
         self.draw_robot()
 
@@ -278,5 +325,6 @@ class RobotTab(QWidget):
             self.offset = self.world_pose(self.odo.x, self.odo.y, self.odo.th)
         self.odo.reset()
         self.clear_trail()
+        self.hold()
         self.ctx.send_cmd("Z\n")
         self.draw_robot()

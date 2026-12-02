@@ -34,6 +34,8 @@ jobs:
           --add-data "control_gui/check.svg;control_gui"
           --add-data "control_gui/icon.png;control_gui"
           --add-data "control_gui/manual;control_gui/manual"
+          --add-data "control_gui/fonts;control_gui/fonts"
+          --add-data "control_gui/chevron.svg;control_gui"
           main.py
       - uses: actions/upload-artifact@v4
         with:
