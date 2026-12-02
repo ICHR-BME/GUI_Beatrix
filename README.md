@@ -52,7 +52,8 @@ Medidas tomadas de `AutonomousVehicle.STEP` (SolidWorks), que usa la GUI para di
 
 | | |
 |---|---|
-| Ruedas | Ø 104.1 mm. Eje motriz adelante (dos JGA25-371), eje trasero libre sobre baleros 6000-2RS |
+| Ruedas | Ø 104.1 mm. Eje motriz adelante, eje trasero libre sobre baleros 6000-2RS |
+| Motores | 2 × JGA25-371 de **140 RPM** (iguales), con encoder. Velocidad nominal sin carga ≈ 0.76 m/s |
 | Vía (centro a centro de las ruedas motrices) | 197.1 mm |
 | Distancia entre ejes | 202.1 mm |
 | Chasis | 175 × 250 mm, con tapa |
@@ -71,8 +72,7 @@ El mapa de pines completo está en [`firmware/stm32/PINOUT.md`](firmware/stm32/P
 - [ ] Pines TRIG/ECHO de los **ultrasónicos 2–4**.
 - [ ] Pines PWM / dirección y **driver de los motores**.
 - [ ] Modelo del **IMU** (giroscopio + magnetómetro).
-- [ ] **Cuentas por vuelta** de los encoders (PPR × 4 × reducción) y medir v máx. / ω máx.
-- [ ] Revisar los **motores**: en el STEP el derecho es de 400 RPM y el izquierdo de 110 RPM. Con el mismo PWM no avanzarían recto.
+- [ ] **Cuentas por vuelta** de los encoders (11 PPR × 4 × reducción del motor de 140 RPM) y medir v máx. / ω máx. reales.
 - [ ] Probar con el **robot real** (hasta ahora todo se probó en modo Demo).
 
 Las rutinas se repiten **en lazo abierto, por tiempo**. Cuando exista control de velocidad de las ruedas, se podrán repetir por distancia con los encoders, que es mucho más preciso.

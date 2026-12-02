@@ -113,6 +113,9 @@ class MainWindow(QMainWindow):
         self.config = storage.load_config()
         self.geom = (RobotGeometry.from_dict(self.config["geometry"]) if "geometry" in self.config
                      else RobotGeometry())
+        if (self.geom.v_max, self.geom.w_max) == (0.5, 3.0):  # defaults de v0.2 (antes de saber los 140 RPM)
+            d = RobotGeometry()
+            self.geom.v_max, self.geom.w_max = d.v_max, d.w_max
 
         self.link: BaseLink | None = None
         self.buf = DataBuffer()

@@ -238,8 +238,8 @@ Una tabla de **nombre → valor** que se manda como `K,<nombre>,<valor>`. El fir
 ### Robot
 Medidas para la odometría y la vista previa. El diámetro de rueda (104.1 mm) y la vía (197.1 mm) vienen del STEP.
 
-- **Cuentas por vuelta de rueda** = PPR del encoder × 4 × reducción del motorreductor. El JGA25-371 tiene 11 PPR; la reducción depende del modelo. Para medirla: marca una rueda, dale 10 vueltas a mano y divide las cuentas entre 10.
-- **v máx.** y **ω máx.**: velocidad real con v = 1 y w = 1. Mídelas: corre 2 s en línea recta a v = 1 y divide la distancia entre 2.
+- **Cuentas por vuelta de rueda** = PPR del encoder × 4 × reducción del motorreductor. Beatrix usa dos JGA25-371 iguales de **140 RPM**; el encoder tiene 11 PPR y la reducción hay que confirmarla con la hoja del motor o midiéndola. Para medirla: marca una rueda, dale 10 vueltas a mano y divide las cuentas entre 10.
+- **v máx.** y **ω máx.**: velocidad real con v = 1 y w = 1. Por defecto están los valores nominales de 140 RPM sin carga (0.76 m/s y 7.7 rad/s); con el peso del robot serán menores. Mídelas: corre 2 s en línea recta a v = 1 y divide la distancia entre 2.
 
 ### Datos
 - **Carpeta de datos** (ver [sección 12](#12-dónde-se-guardan-las-cosas)).

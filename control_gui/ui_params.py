@@ -90,7 +90,8 @@ class ParamsTab(QWidget):
             w.valueChanged.connect(self._geom_changed)
         gl.addLayout(gg)
         gl.addWidget(muted("Diámetro y vía salen del STEP. Cuentas por vuelta = PPR del encoder × 4 × "
-                           "reducción (JGA25-371: 11 PPR; mide la reducción de tu motor). v_max y ω_max solo "
+                           "reducción (JGA25-371 de 140 RPM: 11 PPR; confirma la reducción). v_max y ω_max (por defecto, los nominales "
+                           "de 140 RPM sin carga) solo "
                            "afectan la vista previa de las rutinas: mídelas con una corrida real."))
         rv.addWidget(gc)
 

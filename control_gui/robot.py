@@ -2,7 +2,7 @@
 
 Medidas sacadas de AutonomousVehicle.STEP (SolidWorks, mm):
   - Ruedas: Ø 104.1 mm, ancho ~16 mm.
-  - Eje motriz (JGA25-371 izq. y der.) adelante; eje trasero con baleros (libre).
+  - Eje motriz adelante: 2 motorreductores JGA25-371 iguales de 140 RPM; eje trasero con baleros (libre).
   - Vía (centro a centro de ruedas motrices): 197.1 mm. Distancia entre ejes: 202.1 mm.
   - Chasis 175 x 250 mm. Tapa encima.
   - 4 HC-SR04: dos al frente (a ±50 mm del centro) y uno en cada costado.
@@ -39,8 +39,10 @@ class RobotGeometry:
     track: float = 0.1971               # m, vía del eje motriz
     wheelbase: float = 0.2021           # m
     ticks_per_rev: float = 1000.0       # cuentas del encoder por vuelta de RUEDA (x4 si TI1&TI2)
-    v_max: float = 0.5                  # m/s cuando v = 1 (para la vista previa de rutinas)
-    w_max: float = 3.0                  # rad/s cuando w = 1
+    # Nominales sin carga con 140 RPM: v = 140/60 · π · 0.1041 ≈ 0.76 m/s y
+    # ω = v_rueda / (vía/2) ≈ 7.7 rad/s. Con carga y batería real serán menores: mídelos.
+    v_max: float = 0.76                 # m/s cuando v = 1 (para la vista previa de rutinas)
+    w_max: float = 7.7                  # rad/s cuando w = 1
     # contorno del chasis (x adelante, y izquierda), m
     body_front: float = 0.024
     body_back: float = -0.226
