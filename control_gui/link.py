@@ -1,0 +1,214 @@
+"""Enlace con la STM32: puerto serie (Bluetooth HC-05/HC-06 o USB) o simulador.
+
+Todo corre en un hilo aparte. La GUI solo llama a send() y drain(); no hay
+señales de Qt cruzando hilos, así que no se congela aunque el Bluetooth tarde.
+"""
+from __future__ import annotations
+
+import queue
+import threading
+import time
+from dataclasses import dataclass
+
+import serial
+from serial.tools import list_ports
+
+from .protocol import Sample, parse_line
+from .sim import DemoPlant
+
+DEMO_PORT = "DEMO"
+
+
+@dataclass
+class PortInfo:
+    device: str
+    label: str
+    bluetooth: bool
+    score: int  # mayor = mejor candidato para auto-conexión
+
+
+def list_serial_ports() -> list[PortInfo]:
+    out: list[PortInfo] = []
+    for p in list_ports.comports():
+        desc = p.description or ""
+        hwid = (p.hwid or "").upper()
+        dev = p.device
+        text = f"{desc} {hwid} {dev}".lower()
+        bt = ("bluetooth" in text or "bthenum" in text or "rfcomm" in text
+              or "hc-0" in text or "hc0" in text)
+        score = 0
+        if bt:
+            score = 10
+            # En Windows cada módulo emparejado crea 2 COM. El "saliente" trae la
+            # MAC del módulo en el HWID; el "entrante" trae puros ceros.
+            if "BTHENUM" in hwid and "000000000000" not in hwid:
+                score = 20
+            if dev.startswith("/dev/tty.") :  # macOS: preferir /dev/cu.*
+                score -= 5
+        elif "stlink" in text or "st-link" in text or "stm" in text:
+            score = 5  # ST-Link Virtual COM (cable USB)
+        tag = "[BT] " if bt else ("[USB] " if score == 5 else "")
+        label = f"{tag}{dev} — {desc}" if desc and desc != "n/a" else f"{tag}{dev}"
+        out.append(PortInfo(dev, label, bt, score))
+    out.sort(key=lambda x: (-x.score, x.device))
+    return out
+
+
+class LinkStats:
+    def __init__(self) -> None:
+        self.rx_lines = 0
+        self.samples = 0
+        self.bad = 0
+        self.last_rx = 0.0
+
+
+class BaseLink:
+    """Hilo con colas de entrada/salida. Subclases implementan _loop()."""
+
+    def __init__(self, mcu_time_unit: str = "auto") -> None:
+        self.mcu_time_unit = mcu_time_unit
+        self._tx: queue.Queue[str] = queue.Queue()
+        self._samples: queue.Queue[tuple[float, Sample]] = queue.Queue()
+        self._log: queue.Queue[tuple[str, str]] = queue.Queue()  # (tipo, texto)
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self.connected = False
+        self.error: str | None = None
+        self.stats = LinkStats()
+
+    # --- API para la GUI -------------------------------------------------
+    def start(self) -> None:
+        self._thread = threading.Thread(target=self._run, daemon=True)
+        self._thread.start()
+
+    def stop(self) -> None:
+        self._stop.set()
+        if self._thread:
+            self._thread.join(timeout=2.0)
+
+    def send(self, text: str) -> None:
+        self._tx.put(text)
+
+    def drain(self) -> tuple[list[tuple[float, Sample]], list[tuple[str, str]]]:
+        s, l = [], []
+        try:
+            while True:
+                s.append(self._samples.get_nowait())
+        except queue.Empty:
+            pass
+        try:
+            while len(l) < 400:
+                l.append(self._log.get_nowait())
+        except queue.Empty:
+            pass
+        return s, l
+
+    @property
+    def alive(self) -> bool:
+        return bool(self._thread and self._thread.is_alive())
+
+    # --- interno ----------------------------------------------------------
+    def _handle_line(self, line: str, now: float) -> None:
+        self.stats.rx_lines += 1
+        self.stats.last_rx = now
+        smp = parse_line(line, self.mcu_time_unit)
+        if smp is None:
+            if line.strip():
+                self._log.put(("rx", line.rstrip()))
+            return
+        self.stats.samples += 1
+        self._samples.put((now, smp))
+
+    def _run(self) -> None:
+        try:
+            self._loop()
+        except Exception as exc:  # noqa: BLE001 - se reporta a la GUI
+            self.error = str(exc)
+            self._log.put(("err", str(exc)))
+        finally:
+            self.connected = False
+
+
+class SerialLink(BaseLink):
+    def __init__(self, port: str, baud: int, mcu_time_unit: str = "auto") -> None:
+        super().__init__(mcu_time_unit)
+        self.port = port
+        self.baud = baud
+
+    def _loop(self) -> None:
+        self._log.put(("sys", f"Abriendo {self.port} @ {self.baud} baud…"))
+        ser = serial.Serial()
+        ser.port = self.port
+        ser.baudrate = self.baud
+        ser.timeout = 0.02
+        ser.write_timeout = 1.0
+        ser.open()  # con Bluetooth puede tardar unos segundos
+        try:
+            ser.reset_input_buffer()
+        except Exception:  # noqa: BLE001
+            pass
+        self.connected = True
+        self._log.put(("sys", f"Conectado a {self.port}"))
+        buf = bytearray()
+        try:
+            while not self._stop.is_set():
+                # TX
+                try:
+                    while True:
+                        msg = self._tx.get_nowait()
+                        ser.write(msg.encode("ascii", "ignore"))
+                        self._log.put(("tx", msg.rstrip()))
+                except queue.Empty:
+                    pass
+                # RX
+                chunk = ser.read(max(1, ser.in_waiting))
+                if chunk:
+                    buf.extend(chunk)
+                    now = time.perf_counter()
+                    while True:
+                        i = buf.find(b"\n")
+                        if i < 0:
+                            break
+                        raw = bytes(buf[:i]).replace(b"\r", b"")
+                        del buf[: i + 1]
+                        self._handle_line(raw.decode("ascii", "replace"), now)
+                    if len(buf) > 4096:  # basura sin '\n'
+                        buf.clear()
+        finally:
+            try:
+                ser.close()
+            except Exception:  # noqa: BLE001
+                pass
+            self._log.put(("sys", "Puerto cerrado"))
+
+
+class DemoLink(BaseLink):
+    """Simula una STM32 con un lazo PI sobre una planta de 1er orden, para
+    probar la GUI sin hardware. Responde a los mismos comandos."""
+
+    RATE_HZ = 200
+
+    def _loop(self) -> None:
+        plant = DemoPlant()
+        self.connected = True
+        self._log.put(("sys", "Modo demo: STM32 simulada (planta de 1er orden + PI)"))
+        dt = 1.0 / self.RATE_HZ
+        t0 = time.perf_counter()
+        k = 0
+        while not self._stop.is_set():
+            try:
+                while True:
+                    msg = self._tx.get_nowait()
+                    self._log.put(("tx", msg.rstrip()))
+                    reply = plant.command(msg)
+                    if reply:
+                        self._log.put(("rx", reply))
+            except queue.Empty:
+                pass
+            r, y, u = plant.step(dt)
+            k += 1
+            line = f"{k * dt:.3f},{r:.4f},{y:.4f},{u:.4f}"
+            self._handle_line(line, time.perf_counter())
+            sleep = t0 + k * dt - time.perf_counter()
+            if sleep > 0:
+                time.sleep(sleep)
