@@ -161,17 +161,21 @@ def test_pins_default_and_errors():
     cfg = PN.PinConfig()
     res = PN.validate(cfg)
     assert res["ENC_R_A"].periph.startswith("TIM1") and res["ENC_L_B"].periph.startswith("TIM3")
-    assert res["BT_TX"].periph == "USART6" and res["IMU_SCL"].periph == "I2C1"
-    assert PN.summary(res)[0] == 0
+    assert res["BT_TX"].periph == "USART3" and res["IMU_SCL"].periph == "I2C1"
+    # cableado real: el ECHO de US2 en D13 (PA5) no tolera 5 V -> único error
+    assert PN.summary(res)[0] == 1 and res["US2_ECHO"].level == "err"
+    assert res["US1_ECHO"].periph == "EXTI5"                        # TIM3 ya es del encoder
+    assert res["US3_ECHO"].periph.startswith("TIM2_CH3")
+    assert cfg.us_position == {"US1": "FR", "US2": "R", "US3": "FL", "US4": "L"}
     cfg.get("IMU_SCL").pin, cfg.get("IMU_SDA").pin = "PB9", "PB8"   # invertidos
     cfg.get("ENC_L_B").pin = "PA8"                                  # duplicado con ENC_R_A
-    cfg.get("BT_TX").pin = "PA9"                                    # USART1_TX, pero RX es USART6
+    cfg.get("BT_TX").pin = "PA9"                                    # USART1_TX, pero RX es USART3
     res = PN.validate(cfg)
     assert res["IMU_SCL"].level == "err" and "invertidos" in res["IMU_SCL"].msg
     assert res["ENC_L_B"].level == "err" and res["ENC_R_A"].level == "err"
     assert res["BT_TX"].level == "err"
     assert PN.parse_pin("D10") == "PB6" and PN.parse_pin("d10 · PB6") == "PB6"
-    assert "#define US1_ECHO_PIN   GPIO_PIN_6" in PN.generate_header(PN.PinConfig())
+    assert "#define US1_ECHO_PIN   GPIO_PIN_5" in PN.generate_header(PN.PinConfig())
 
 
 def test_odometry_straight_and_turn():
@@ -280,3 +284,17 @@ def test_sim_follows_route_onboard_around_obstacle():
             break
     assert any(e.startswith("WS,") and e.endswith(",1") for e in evs)   # tuvo que esquivar
     assert "WE,1" in evs
+
+
+def test_pins_v1_file_migrates_to_current_wiring():
+    old = {"format": "beatrix-pins", "version": 1,
+           "signals": {"US1_TRIG": "PB3", "US1_ECHO": "PB6", "BT_TX": "PC6", "BT_RX": "PC7",
+                       "US2_TRIG": "", "MOT_L_PWM": "PA0"},
+           "us_position": {"US1": "FL", "US2": "FR", "US3": "L", "US4": "R"}}
+    cfg = PN.PinConfig.from_json(old)
+    assert cfg.get("US1_ECHO").pin == "PB5" and cfg.get("BT_TX").pin == "PC10"
+    assert cfg.get("US2_TRIG").pin == "PC7"         # en v1 estaba pendiente: toma el cableado nuevo
+    assert cfg.get("MOT_L_PWM").pin == "PA0"        # cambios propios se conservan
+    assert cfg.us_position["US1"] == "FR"
+    again = PN.PinConfig.from_json(cfg.to_json())
+    assert again.to_json() == cfg.to_json()

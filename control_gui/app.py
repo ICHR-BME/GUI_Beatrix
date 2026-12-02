@@ -673,7 +673,13 @@ class MainWindow(QMainWindow):
         return self.pins_tab.us_order() if self.pins_tab else [0, 1, 2, 3]
 
     def on_pins_changed(self) -> None:
-        pass
+        self._send_demo_uspos()
+
+    def _send_demo_uspos(self) -> None:
+        """Modo demo: que el robot simulado mande d1..d4 en el orden de la pestaña Pines."""
+        if self.is_demo() and self.pins_tab:
+            codes = [self.pins_tab.cfg.us_position.get(f"US{i}", "-") or "-" for i in range(1, 5)]
+            self.send_cmd("SIM,USPOS," + ",".join(codes) + "\n")
 
     def set_geometry(self, g: RobotGeometry) -> None:
         self.geom = g
@@ -697,6 +703,7 @@ class MainWindow(QMainWindow):
         self.track_seed = seed if seed is not None else int(time.time() * 1000) % 100000
         self.settings.setValue("track_seed", self.track_seed)
         self.send_cmd(f"SIM,TRACK,{self.track_seed}\n")
+        self._send_demo_uspos()
         boxes = make_track(self.track_seed)
         self.robot_tab.set_arena(make_walls(boxes), START_POSE, boxes, self.track_seed)
         self.robot_tab.odo.reset()

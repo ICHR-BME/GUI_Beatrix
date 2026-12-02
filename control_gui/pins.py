@@ -109,13 +109,13 @@ class Signal:
 
 
 def default_signals() -> list[Signal]:
-    s = [
-        Signal("US1_TRIG", "trig", "US1", "Ultrasónico 1 · TRIG", "PB3"),
-        Signal("US1_ECHO", "echo", "US1", "Ultrasónico 1 · ECHO", "PB6"),
-    ]
-    for i in (2, 3, 4):
-        s += [Signal(f"US{i}_TRIG", "trig", f"US{i}", f"Ultrasónico {i} · TRIG"),
-              Signal(f"US{i}_ECHO", "echo", f"US{i}", f"Ultrasónico {i} · ECHO")]
+    # Fotos del robot (dic 2026): 1 y 3 al frente, 2 y 4 en los costados.
+    us = {1: ("PB6", "PB5", "frontal der."), 2: ("PC7", "PA5", "costado der."),
+          3: ("PB4", "PB10", "frontal izq."), 4: ("PA10", "PB3", "costado izq.")}
+    s = []
+    for i, (trig, echo, where) in us.items():
+        s += [Signal(f"US{i}_TRIG", "trig", f"US{i}", f"Ultrasónico {i} ({where}) · TRIG", trig),
+              Signal(f"US{i}_ECHO", "echo", f"US{i}", f"Ultrasónico {i} ({where}) · ECHO", echo)]
     s += [
         Signal("ENC_R_A", "enc_a", "ENC_R", "Encoder der. · A (verde)", "PA8"),
         Signal("ENC_R_B", "enc_b", "ENC_R", "Encoder der. · B (amarillo)", "PA9"),
@@ -123,8 +123,8 @@ def default_signals() -> list[Signal]:
         Signal("ENC_L_B", "enc_b", "ENC_L", "Encoder izq. · B (amarillo)", "PA6"),
         Signal("IMU_SDA", "i2c_sda", "IMU", "IMU (giroscopio + magnetómetro) · SDA", "PB9"),
         Signal("IMU_SCL", "i2c_scl", "IMU", "IMU · SCL", "PB8"),
-        Signal("BT_TX", "uart_tx", "BT", "Bluetooth · TX de la STM32 → RXD del HC-05", "PC6"),
-        Signal("BT_RX", "uart_rx", "BT", "Bluetooth · RX de la STM32 ← TXD del HC-05", "PC7"),
+        Signal("BT_TX", "uart_tx", "BT", "Bluetooth · TX de la STM32 → RXD del HC-05", "PC10"),
+        Signal("BT_RX", "uart_rx", "BT", "Bluetooth · RX de la STM32 ← TXD del HC-05", "PC11"),
         Signal("MOT_L_PWM", "pwm", "MOT_L", "Motor izq. · PWM"),
         Signal("MOT_L_IN1", "gpio_out", "MOT_L", "Motor izq. · IN1 / DIR"),
         Signal("MOT_L_IN2", "gpio_out", "MOT_L", "Motor izq. · IN2"),
@@ -135,6 +135,11 @@ def default_signals() -> list[Signal]:
     return s
 
 
+# valores de fábrica de la versión 1 del archivo de pines (antes de cablear los 4 ultrasónicos
+# y mover el Bluetooth a USART3); al cargar un archivo v1 se actualizan solo esos.
+V1_DEFAULTS = {"US1_TRIG": "PB3", "US1_ECHO": "PB6", "BT_TX": "PC6", "BT_RX": "PC7"}
+V1_US_POSITION = {"US1": "FL", "US2": "FR", "US3": "L", "US4": "R"}
+
 RUNTIME_KINDS = {"trig", "echo", "gpio_out"}  # se pueden reasignar con P,... sin recompilar
 
 
@@ -142,24 +147,30 @@ RUNTIME_KINDS = {"trig", "echo", "gpio_out"}  # se pueden reasignar con P,... si
 class PinConfig:
     signals: list[Signal] = field(default_factory=default_signals)
     # posición física de cada ultrasónico (FL, FR, L, R) -> orden de d1..d4 en TEL
-    us_position: dict[str, str] = field(default_factory=lambda: {"US1": "FL", "US2": "FR", "US3": "L", "US4": "R"})
+    us_position: dict[str, str] = field(default_factory=lambda: {"US1": "FR", "US2": "R", "US3": "FL", "US4": "L"})
 
     def get(self, name: str) -> Signal | None:
         return next((s for s in self.signals if s.name == name), None)
 
     def to_json(self) -> dict:
-        return {"format": "beatrix-pins", "version": 1,
+        return {"format": "beatrix-pins", "version": 2,
                 "signals": {s.name: s.pin for s in self.signals},
                 "us_position": self.us_position}
 
     @classmethod
     def from_json(cls, d: dict) -> "PinConfig":
         cfg = cls()
+        old = int(d.get("version", 1)) < 2
         for name, pin in (d.get("signals") or {}).items():
             s = cfg.get(name)
-            if s is not None:
-                s.pin = pin or ""
-        cfg.us_position.update(d.get("us_position") or {})
+            if s is None:
+                continue
+            if old and (pin or "") == V1_DEFAULTS.get(name, ""):
+                continue        # valor de fábrica de v1: se cambia por el cableado actual
+            s.pin = pin or ""
+        pos = d.get("us_position") or {}
+        if not (old and pos == V1_US_POSITION):
+            cfg.us_position.update(pos)
         return cfg
 
     def save(self, path: str) -> None:
@@ -194,10 +205,21 @@ def validate(cfg: PinConfig) -> dict[str, Check]:
             res[name] = Check(level, msg, periph or (prev.periph if prev else ""))
         elif prev and msg and level == prev.level and msg not in prev.msg:
             prev.msg += " " + msg
+        if prev is not None and periph and not res[name].periph:
+            res[name].periph = periph
 
     by_group: dict[str, dict[str, Signal]] = {}
     for s in cfg.signals:
         by_group.setdefault(s.group, {})[s.kind] = s
+
+    # timers que ya ocupan los encoders (modo encoder usa el timer completo)
+    enc_timers: set[str] = set()
+    for g in by_group.values():
+        a_, b_ = g.get("enc_a"), g.get("enc_b")
+        if a_ and b_ and a_.pin and b_.pin:
+            ta = {t for t, c in timer_channels(a_.pin) if c in ("CH1", "CH2")}
+            tb = {t for t, c in timer_channels(b_.pin) if c in ("CH1", "CH2")}
+            enc_timers |= ta & tb
 
     for s in cfg.signals:
         p = s.pin
@@ -219,7 +241,7 @@ def validate(cfg: PinConfig) -> dict[str, Check]:
             add(s.name, "ok", "GPIO de salida.", "GPIO_Output")
         elif k == "echo":
             tcs = timer_channels(p)
-            ic = [f"{t}_{c}" for t, c in tcs if t not in ("TIM9",)]
+            ic = [f"{t}_{c}" for t, c in tcs if t not in ("TIM9",) and t not in enc_timers]
             per = f"{ic[0]} input capture" if ic else f"EXTI{p[2:]}"
             add(s.name, "ok", "ECHO sale a 5 V: confirma que el pin sea FT en el datasheet o usa divisor.", per)
             if p in NOT_5V_TOLERANT:

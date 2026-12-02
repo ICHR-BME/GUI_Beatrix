@@ -122,6 +122,7 @@ class DemoPlant:
         self.pins: dict[str, str] = {}
         self.path: list[tuple[float, float]] = []
         self.nav: PathFollower | None = None
+        self.tel_order = ["FL", "FR", "L", "R"]   # qué sensor va en d1..d4 (SIM,USPOS)
         self.nav_origin = (0.0, 0.0, 0.0)
         self._nav_last = None
         self._nav_t = 0.0
@@ -193,6 +194,9 @@ class DemoPlant:
                 if sub == "X":
                     self._nav_stop(False)
                     return "OK ruta abortada"
+            if c == "SIM" and len(parts) >= 6 and parts[1].upper() == "USPOS":
+                self.tel_order = [p.strip().upper() for p in parts[2:6]]
+                return "OK sensores " + ",".join(self.tel_order)
             if c == "SIM" and len(parts) >= 3 and parts[1].upper() == "TRACK":
                 self.set_track(int(float(parts[2])))
                 self.enc_l = self.enc_r = 0.0
@@ -386,7 +390,8 @@ class DemoPlant:
         return self._clearance(x, y, th) >= 0
 
     def telemetry_line(self) -> str:
-        d = self.distances()
+        by_pos = dict(zip(("FL", "FR", "L", "R"), self.distances()))
+        d = [by_pos.get(code, float("nan")) for code in self.tel_order]   # d1..d4 = US1..US4
         yaw = math.degrees(self.pth) + random.gauss(0, 0.2)
         return (f"TEL,{int(self.t * 1000)},{int(self.enc_l)},{int(self.enc_r)},{yaw:.2f},"
                 + ",".join(f"{x:.1f}" for x in d))

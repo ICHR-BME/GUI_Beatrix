@@ -2,8 +2,8 @@
  * ctrl_link.h — Enlace STM32 <-> GUI Beatrix por UART / Bluetooth.   (v2)
  *
  * Probado para STM32F446RE (Nucleo) con HAL. Sirve con cualquier UART:
- *   - HC-05/HC-06 en USART6 (PC6 = TX -> RXD del módulo, PC7/D9 = RX <- TXD del módulo)
- *     En Beatrix USART1 (PA9/PA10) no sirve: PA9 = D8 es del encoder derecho.
+ *   - HC-05/HC-06 en USART3 (PC10 = TX -> RXD del módulo, PC11 = RX <- TXD del módulo;
+ *     CN7 pines 1 y 2). Así está cableado Beatrix.
  *   - o el cable USB del Nucleo (USART2, Virtual COM del ST-Link) para pruebas.
  *
  * Requisitos en CubeMX: UART en modo Asynchronous, 8N1, mismo baud que la GUI,

@@ -5,9 +5,11 @@
  * de motores) y del modelo de control, que todavía está pendiente.
  *
  * CubeMX (STM32F446RE) — ver PINOUT.md o la pestaña "Pines" de la GUI:
- *   - USART6: Asynchronous, 9600 (o 115200 si reconfiguraste el HC-05), 8N1,
- *             NVIC "USART6 global interrupt" = Enabled.  PC6 TX, PC7 (D9) RX.
- *             (USART1 no se puede: PA9 = D8 lo usa el encoder derecho.)
+ *   - USART3: Asynchronous, 9600 (o 115200 si reconfiguraste el HC-05), 8N1,
+ *             NVIC "USART3 global interrupt" = Enabled.  PC10 TX, PC11 RX (CN7 1-2).
+ *   - TIM2: CH1 (PA5/D13, US2), CH2 (PB3/D3, US4), CH3 (PB10/D6, US3) en Input Capture
+ *           ambos flancos, prescaler para 1 µs por cuenta. ECHO de US1 (PB5/D4) por EXTI5.
+ *           TRIG: PB6/D10, PC7/D9, PB4/D5, PA10/D2 como GPIO_Output.
  *   - TIM1 y TIM3: Combined Channels = Encoder Mode TI1 and TI2 (encoders R y L).
  *   - TIM6: interrupción al periodo de muestreo (ej. 10 ms).
  *   - I2C1 (PB8 SCL / PB9 SDA): IMU.
@@ -28,7 +30,7 @@
 #define SEND_EVERY     5u      /* muestra r,y,u en los ticks restantes -> 10 Hz     */
 static volatile uint8_t tick_flag = 0;
 static float y = 0.f, u = 0.f, integ = 0.f;
-static float dist_cm[4] = { NAN, NAN, NAN, NAN };   /* US1..US4 */
+static float dist_cm[4] = { NAN, NAN, NAN, NAN };   /* d1..d4 = US1..US4 (FR, R, FL, L) */
 static int32_t enc_l = 0, enc_r = 0;
 static float yaw_deg = NAN;
 static Nav_t  nav;                                  /* ruta con evasión */
@@ -67,10 +69,22 @@ static void set_motors(float v, float w)
     (void)left; (void)right;
 }
 
+/* Cableado de Beatrix: US1 = frontal der., US2 = lateral der., US3 = frontal izq., US4 = lateral izq.
+ * (pestaña Pines -> "Posición de cada ultrasónico"). Aquí se ordenan como FL, FR, L, R. */
+#define US_FL 2
+#define US_FR 0
+#define US_L  3
+#define US_R  1
+static void dist_flfrlr(float out[4])
+{
+    out[0] = dist_cm[US_FL]; out[1] = dist_cm[US_FR]; out[2] = dist_cm[US_L]; out[3] = dist_cm[US_R];
+}
+
 static uint8_t front_blocked(void)
 {
     const float d_stop = CtrlLink_Param("d_stop", 25.f);
-    return (!isnan(dist_cm[0]) && dist_cm[0] < d_stop) || (!isnan(dist_cm[1]) && dist_cm[1] < d_stop);
+    float fl = dist_cm[US_FL], fr = dist_cm[US_FR];
+    return (!isnan(fl) && fl < d_stop) || (!isnan(fr) && fr < d_stop);
 }
 
 /* Evasión reactiva de ejemplo (la misma lógica que el modo Demo de la GUI). */
@@ -81,7 +95,7 @@ static void avoid_step(float *v, float *w)
     const float d_stop = CtrlLink_Param("d_stop", 25.f);
     const float d_slow = CtrlLink_Param("d_slow", 50.f);
     const float vmax   = CtrlLink_Param("v_evasion", 0.5f);
-    float fl = dist_cm[0], fr = dist_cm[1], l = dist_cm[2], r = dist_cm[3];  /* revisa el orden en "Pines" */
+    float fl = dist_cm[US_FL], fr = dist_cm[US_FR], l = dist_cm[US_L], r = dist_cm[US_R];
     float front = fminf(isnan(fl) ? 400.f : fl, isnan(fr) ? 400.f : fr);
     if (turn_ms > 0) { turn_ms -= TS_MS; *v = 0.f; *w = 0.8f * dir; return; }
     if (front < d_stop) {
@@ -118,7 +132,9 @@ static uint8_t nav_step(float *v, float *w)
                 CtrlLink_Param("mm_tick", 0.5f) / 1000.f, CtrlLink_Param("track_mm", 197.1f) / 1000.f);
     static NavState_t last = NAV_FOLLOW;
     static uint16_t last_idx = 0xFFFF, k = 0;
-    NavState_t st = Nav_Step(&nav, odom.x, odom.y, odom.th, dist_cm, TS_MS / 1000.f, v, w);
+    float d[4];
+    dist_flfrlr(d);
+    NavState_t st = Nav_Step(&nav, odom.x, odom.y, odom.th, d, TS_MS / 1000.f, v, w);
     k++;
     if ((st != last || (nav.idx != last_idx && k >= 20))) {      /* WS a <= 5 Hz o al cambiar */
         CtrlLink_PathStatus(nav.idx, Nav_StateCode(st));
@@ -171,11 +187,11 @@ static void control_step(void)
 
 int main(void)
 {
-    /* ... HAL_Init(), SystemClock_Config(), MX_GPIO_Init(), MX_USART6_UART_Init(),
+    /* ... HAL_Init(), SystemClock_Config(), MX_GPIO_Init(), MX_USART3_UART_Init(),
            MX_TIM1_Init(), MX_TIM3_Init(), MX_TIM6_Init(), MX_I2C1_Init() de CubeMX ... */
 
     /* USER CODE BEGIN 2 */
-    CtrlLink_Init(&huart6, 1.0f);
+    CtrlLink_Init(&huart3, 1.0f);
     HAL_TIM_Encoder_Start(&htim1, TIM_CHANNEL_ALL);
     HAL_TIM_Encoder_Start(&htim3, TIM_CHANNEL_ALL);
     HAL_TIM_Base_Start_IT(&htim6);

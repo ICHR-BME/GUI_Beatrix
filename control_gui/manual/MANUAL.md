@@ -248,7 +248,7 @@ Aquí se define **a qué pin de la Nucleo va cada sensor**. Si conectaste algo m
 
 | Marca | Significado |
 |---|---|
-| ✓ verde | Correcto. *Periférico* dice qué configurar en CubeMX (ej. *TIM1 encoder*, *USART6*, *I2C1*). |
+| ✓ verde | Correcto. *Periférico* dice qué configurar en CubeMX (ej. *TIM1 encoder*, *USART3*, *I2C1*). |
 | ! amarillo | Funciona, pero hay algo que saber (ej. *PB3 también es SWO*). |
 | ✗ rojo | **No va a funcionar**: pin repetido, SCL/SDA invertidos, TX y RX de distinto USART, encoder sin canales del mismo timer, etc. |
 | · gris | Pendiente (todavía no se asigna). |
@@ -350,7 +350,7 @@ Cada segmento es `[v, w, duración en s]`.
 Los archivos están en `firmware/stm32/` del repo: `ctrl_link.c/.h` y `nav.c/.h` (cópialos a `Core/Src` y `Core/Inc`), `beatrix_pins.h` (se genera desde la pestaña Pines) y `main_example.c` (muestra dónde va cada cosa). En resumen:
 
 ```c
-CtrlLink_Init(&huart6, 1.0f);
+CtrlLink_Init(&huart3, 1.0f);
 while (1) {
     CtrlLink_Poll();                                   // comandos de la GUI
     if (tick) {                                        // cada 10 ms

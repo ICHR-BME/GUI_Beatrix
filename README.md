@@ -59,8 +59,8 @@ Medidas tomadas de `AutonomousVehicle.STEP` (SolidWorks), que usa la GUI para di
 | Vía (centro a centro de las ruedas motrices) | 197.1 mm |
 | Distancia entre ejes | 202.1 mm |
 | Chasis | 175 × 250 mm, con tapa |
-| Ultrasónicos (4 × HC-SR04) | 2 al frente (a ±50 mm del centro) y 1 en cada costado |
-| Microcontrolador | NUCLEO-F446RE · Bluetooth HC-05 en USART6 · IMU en I2C1 · encoders en TIM1 y TIM3 |
+| Ultrasónicos (4 × HC-SR04) | 2 al frente (a ±50 mm del centro) y 1 en cada costado. US1 frontal der., US2 costado der., US3 frontal izq., US4 costado izq. |
+| Microcontrolador | NUCLEO-F446RE · Bluetooth HC-05 en USART3 (PC10/PC11) · IMU en I2C1 · encoders en TIM1 y TIM3 · ultrasónicos en TIM2 + EXTI5 |
 
 El mapa de pines completo está en [`firmware/stm32/PINOUT.md`](firmware/stm32/PINOUT.md) y en la pestaña **Pines**.
 
@@ -71,7 +71,7 @@ El mapa de pines completo está en [`firmware/stm32/PINOUT.md`](firmware/stm32/P
 **Pendiente:**
 
 - [ ] **Modelo de control** (planta y ecuaciones). El lazo automático de `main_example.c` es un PI de ejemplo.
-- [ ] Pines TRIG/ECHO de los **ultrasónicos 2–4**.
+- [ ] **ECHO del ultrasónico 2 en D13 (PA5)**: ese pin no tolera 5 V. Moverlo (p. ej. a A0) o poner divisor; ver `PINOUT.md`.
 - [ ] Pines PWM / dirección y **driver de los motores**.
 - [ ] Modelo del **IMU** (giroscopio + magnetómetro).
 - [ ] **Cuentas por vuelta** de los encoders (11 PPR × 4 × reducción del motor de 140 RPM) y medir v máx. / ω máx. reales.
@@ -121,18 +121,18 @@ En [`firmware/stm32/`](firmware/stm32):
 
 `CtrlLink_ManualV()` / `ManualW()` regresan 0 si pasan 500 ms sin comando `D` (watchdog): si se cae el Bluetooth, el robot se detiene.
 
-### Conexión HC-05 ↔ Nucleo F446RE (USART6)
+### Conexión HC-05 ↔ Nucleo F446RE (USART3)
 
-En Beatrix, PA9 (D8) ya lo usa el encoder derecho, así que el Bluetooth va en USART6.
+El Bluetooth va en los dos primeros pines del morpho izquierdo **CN7** (arriba, junto a "MB1136"):
 
 | HC-05 | Nucleo |
 |---|---|
 | VCC | 5V |
 | GND | GND |
-| TXD | PC7 = D9 (USART6_RX) |
-| RXD | PC6 = CN10 pin 4, morpho (USART6_TX) |
+| TXD | PC11 = CN7 pin 2, columna interior (USART3_RX) |
+| RXD | PC10 = CN7 pin 1, columna exterior (USART3_TX) |
 
-En CubeMX: USART6 *Asynchronous*, 8N1, mismo baud que en la GUI, y **NVIC → USART6 global interrupt = Enabled**.
+En CubeMX: USART3 *Asynchronous* en **PC10/PC11** (CubeMX a veces propone PB10 para TX, que aquí es un ECHO), 8N1, mismo baud que en la GUI, y **NVIC → USART3 global interrupt = Enabled**. Si conectas y no llega nada, lo primero es intercambiar los dos cables.
 
 ### Ancho de banda
 
