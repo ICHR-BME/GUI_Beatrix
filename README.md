@@ -1,5 +1,7 @@
 # GUI Beatrix
 
+[![build](https://github.com/ICHR-BME/GUI_Beatrix/actions/workflows/build.yml/badge.svg)](https://github.com/ICHR-BME/GUI_Beatrix/actions/workflows/build.yml)
+
 GUI de escritorio para **Beatrix**, un robot diferencial con **STM32 F446RE** que se comunica por **Bluetooth (HC-05 / HC-06)**. Grafica el lazo de control (r, y, u), maneja el robot a mano, graba y repite rutinas, muestra el robot y sus 4 ultrasónicos en un mapa, activa la evasión de obstáculos y valida el mapa de pines de la Nucleo.
 
 **📖 [Manual de usuario](control_gui/manual/MANUAL.md)**: también se abre dentro del programa con **F1**.
@@ -35,6 +37,45 @@ En Linux o macOS se usa `./run.sh`.
 | **Respuesta** | r, y, e y u en vivo; Mp, tr, ts (2 %) y e_ss del último escalón; exporta CSV y PNG. |
 
 Los datos se guardan en `Documentos\Beatrix\` (rutinas en JSON, logs en CSV, pines y configuración).
+
+## Capturas
+
+| Robot | Rutinas |
+|---|---|
+| ![Robot](control_gui/manual/img/robot.png) | ![Rutinas](control_gui/manual/img/rutinas.png) |
+| **Pines** | **Evasión** |
+| ![Pines](control_gui/manual/img/pines_error.png) | ![Evasión](control_gui/manual/img/evasion.png) |
+
+## El robot
+
+Medidas tomadas de `AutonomousVehicle.STEP` (SolidWorks), que usa la GUI para dibujar el robot y calcular la odometría:
+
+| | |
+|---|---|
+| Ruedas | Ø 104.1 mm. Eje motriz adelante (dos JGA25-371), eje trasero libre sobre baleros 6000-2RS |
+| Vía (centro a centro de las ruedas motrices) | 197.1 mm |
+| Distancia entre ejes | 202.1 mm |
+| Chasis | 175 × 250 mm, con tapa |
+| Ultrasónicos (4 × HC-SR04) | 2 al frente (a ±50 mm del centro) y 1 en cada costado |
+| Microcontrolador | NUCLEO-F446RE · Bluetooth HC-05 en USART6 · IMU en I2C1 · encoders en TIM1 y TIM3 |
+
+El mapa de pines completo está en [`firmware/stm32/PINOUT.md`](firmware/stm32/PINOUT.md) y en la pestaña **Pines**.
+
+## Estado del proyecto
+
+**Listo:** GUI completa (conexión, modos, gráficas, rutinas, mapa, pines, parámetros, manual), firmware `ctrl_link` v2 probado en PC, modo Demo con robot simulado y builds del `.exe` en GitHub Actions.
+
+**Pendiente:**
+
+- [ ] **Modelo de control** (planta y ecuaciones). El lazo automático de `main_example.c` es un PI de ejemplo.
+- [ ] Pines TRIG/ECHO de los **ultrasónicos 2–4**.
+- [ ] Pines PWM / dirección y **driver de los motores**.
+- [ ] Modelo del **IMU** (giroscopio + magnetómetro).
+- [ ] **Cuentas por vuelta** de los encoders (PPR × 4 × reducción) y medir v máx. / ω máx.
+- [ ] Revisar los **motores**: en el STEP el derecho es de 400 RPM y el izquierdo de 110 RPM. Con el mismo PWM no avanzarían recto.
+- [ ] Probar con el **robot real** (hasta ahora todo se probó en modo Demo).
+
+Las rutinas se repiten **en lazo abierto, por tiempo**. Cuando exista control de velocidad de las ruedas, se podrán repetir por distancia con los encoders, que es mucho más preciso.
 
 ## Protocolo
 
@@ -114,3 +155,8 @@ python main.py --demo
 ```
 
 Para generar el `.exe` local se usa `build_exe.bat`. En cada push a `main`, GitHub Actions corre las pruebas y compila el `.exe`; al crear un tag `v*` lo publica en Releases.
+
+## Versiones
+
+- **v0.2**: rutinas (grabar con REC, editar, reproducir desde la PC o en la STM32, espejo / regreso / velocidad, exportar JSON y .h), pestañas Robot, Pines y Parámetros, modo Evasión, telemetría `TEL`, logs CSV, reconexión automática, firmware `ctrl_link` v2 y manual de usuario (F1).
+- **v0.1**: conexión Bluetooth, gráficas r / y / u, métricas del escalón, modo manual, modo Demo y `.exe`.
