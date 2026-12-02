@@ -7,7 +7,7 @@ if not exist .venv\Scripts\python.exe (
   .venv\Scripts\python.exe -m pip install -r requirements.txt
 )
 .venv\Scripts\python.exe -m pip install pyinstaller
-.venv\Scripts\python.exe -m PyInstaller --noconfirm --onefile --windowed --name Beatrix-Control-Link --icon assets\icon.ico --add-data "control_gui\check.svg;control_gui" --add-data "control_gui\icon.png;control_gui" main.py
+.venv\Scripts\python.exe -m PyInstaller --noconfirm --onefile --windowed --name Beatrix-Control-Link --icon assets\icon.ico --add-data "control_gui\check.svg;control_gui" --add-data "control_gui\icon.png;control_gui" --add-data "control_gui\manual;control_gui\manual" main.py
 echo.
 echo Listo: dist\Beatrix-Control-Link.exe
 pause

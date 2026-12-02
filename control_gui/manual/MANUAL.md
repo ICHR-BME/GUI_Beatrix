@@ -1,0 +1,335 @@
+# Manual de usuario — GUI Beatrix
+
+GUI Beatrix es el programa de escritorio para manejar y revisar a **Beatrix**, el robot con STM32 F446RE que se comunica por Bluetooth (HC-05). Con él puedes:
+
+- ver en vivo la **referencia r**, la **salida y** y la **entrada u** del lazo de control,
+- manejar el robot **a mano** con el teclado,
+- **grabar** un recorrido y **repetirlo** después (rutinas),
+- ver el robot en un **mapa** con sus 4 sensores de distancia,
+- activar la **evasión de obstáculos**,
+- cambiar **a qué pin** va cada sensor sin tocar el código a mano,
+- ajustar **parámetros** del firmware (ganancias, distancias) sin recompilar.
+
+> **Seguridad.** La primera vez que pruebes algo nuevo (una rutina, la evasión, un parámetro), hazlo con el robot **levantado** y las ruedas en el aire. La barra **Espacio** (o **Esc**) detiene el robot en cualquier momento.
+
+## Contenido
+
+1. [Abrir el programa](#1-abrir-el-programa)
+2. [Conectar el robot](#2-conectar-el-robot)
+3. [La pantalla](#3-la-pantalla)
+4. [Modos: Auto, Manual y Evasión](#4-modos-auto-manual-y-evasión)
+5. [Grabar una rutina](#5-grabar-una-rutina)
+6. [Pestaña Rutinas](#6-pestaña-rutinas)
+7. [Pestaña Robot](#7-pestaña-robot)
+8. [Pestaña Pines](#8-pestaña-pines)
+9. [Pestaña Parámetros](#9-pestaña-parámetros)
+10. [Pestaña Respuesta](#10-pestaña-respuesta)
+11. [Atajos de teclado](#11-atajos-de-teclado)
+12. [Dónde se guardan las cosas](#12-dónde-se-guardan-las-cosas)
+13. [Lo que necesita el firmware](#13-lo-que-necesita-el-firmware)
+14. [Problemas comunes](#14-problemas-comunes)
+
+---
+
+## 1. Abrir el programa
+
+| Forma | Qué hacer |
+|---|---|
+| **.exe** (no necesita Python) | Descarga `Beatrix-Control-Link.exe` desde *Releases* o *Actions → Artifacts* del repo y ábrelo. |
+| **Desde el código** | Doble clic en `run.bat`. La primera vez instala todo (tarda 1–2 min). |
+| **Sin robot** | `run.bat --demo`, o elige **Demo** en la lista de puertos. |
+
+El modo **Demo** simula a la STM32 y a un robot en una pista de 4 × 3 m con tres cajas. Responde a todos los comandos igual que el firmware, así que sirve para aprender a usar el programa y para probar rutinas antes de usarlas con el robot real.
+
+## 2. Conectar el robot
+
+![](img/panel_conexion.png)
+
+1. **Empareja el HC-05** una sola vez en *Configuración → Bluetooth* de Windows (PIN `1234` o `0000`).
+2. En **Puerto** elige el que dice **[BT]**. El programa ya selecciona el que tiene más probabilidad de funcionar.
+3. **Baudios**: tiene que ser el mismo que el UART de la STM32. El HC-05 viene de fábrica a **9600**.
+4. Pulsa **Conectar**. Con Bluetooth tarda de 2 a 5 segundos.
+5. Pulsa **Info**: si el firmware responde, abajo aparece su versión.
+
+El indicador de arriba a la derecha dice cómo va la conexión:
+
+| Indicador | Significado |
+|---|---|
+| ● Desconectado | No hay conexión abierta. |
+| ● Conectando… | Abriendo el puerto. |
+| ● Conectado | Llegan datos. A la izquierda se ven las *muestras/s*. |
+| ● Conectado · sin datos | El puerto abrió, pero la STM32 no manda nada. Ver [Problemas comunes](#14-problemas-comunes). |
+| ● Reconectando… | Se cayó el Bluetooth y el programa lo intenta de nuevo (hasta 5 veces). |
+
+> Windows crea **dos puertos COM** por cada HC-05. Si uno se queda en *sin datos*, prueba el otro.
+
+## 3. La pantalla
+
+![](img/respuesta.png)
+
+- **Barra superior**: estado de la conexión, muestras por segundo, indicador **● REC** mientras grabas, indicador **▶** mientras corre una rutina, y el botón **Manual (F1)**.
+- **Panel izquierdo** (siempre visible): Conexión, Modo, valores En vivo y métricas del Último escalón.
+- **Pestañas**: Respuesta, Robot, Rutinas, Pines y Parámetros.
+- **Consola** (botón arriba a la derecha): todo lo que manda la STM32 que no son datos (mensajes, errores) y una caja para mandar comandos a mano.
+
+## 4. Modos: Auto, Manual y Evasión
+
+Se cambian con los tres botones de **Modo** o con **Ctrl+1 / Ctrl+2 / Ctrl+3**. Al cambiar de modo, el programa primero manda un paro (`S`) y luego el modo nuevo (`M,0/1/2`).
+
+### Automático
+Escribe la **referencia r** y pulsa **Enviar** (o Enter). *r = 0*, *Invertir* y *Paro* son atajos. Lo que hace la STM32 con r depende del controlador, que todavía está pendiente.
+
+### Manual
+
+![](img/panel_manual.png)
+
+| Tecla | Acción |
+|---|---|
+| **W** o **↑** | Adelante |
+| **S** o **↓** | Atrás |
+| **A** o **←** | Gira a la izquierda |
+| **D** o **→** | Gira a la derecha |
+| Dos teclas juntas | Avanza girando (ej. W + A) |
+| **Espacio** / **Esc** | Paro |
+
+- El slider **Velocidad** limita qué tan rápido va (5–100 %).
+- También puedes usar las flechas en pantalla, manteniéndolas presionadas.
+- Mientras mantienes una tecla, el programa repite el comando cada 200 ms. Si el Bluetooth se cae, la STM32 deja de recibirlo y **frena sola en 0.5 s**.
+- Las teclas no se toman en cuenta mientras escribes en una caja de texto.
+
+### Evasión
+La STM32 maneja sola y esquiva obstáculos con los 4 ultrasónicos. Desde aquí:
+
+- **Frenar a**: si el obstáculo de enfrente está más cerca que esto, frena y gira (parámetro `d_stop`).
+- **Bajar vel. a**: a partir de esta distancia empieza a reducir la velocidad (`d_slow`).
+- **Iniciar** activa el modo y abre la pestaña **Robot** para que veas los sensores. **Detener** (o Espacio) lo para.
+
+![](img/evasion.png)
+
+## 5. Grabar una rutina
+
+Una **rutina** es un recorrido grabado, por ejemplo la pista que tiene que hacer el robot. Se graba manejando en modo manual.
+
+1. Pon el robot en el **punto de inicio** de la pista, mirando hacia donde debe arrancar.
+2. Elige la **velocidad** con el slider. Más lento suele salir más preciso.
+3. Pulsa **● REC** (o **Ctrl+R**). Si está activada la cuenta regresiva, verás *Grabando en 3… 2… 1…*.
+4. **Maneja** el recorrido con WASD o las flechas. Arriba aparece **● REC** con el tiempo.
+5. Al llegar, pulsa **REC** otra vez y escribe un **nombre**.
+
+La rutina queda guardada y se abre en la pestaña **Rutinas**.
+
+**Qué se guarda:** cada cambio de tecla genera un **segmento** con *avance v*, *giro w* y *duración*. Si el robot manda telemetría (encoders), también se guarda la **ruta medida** para compararla después.
+
+**Consejos para que la rutina salga bien:**
+- Usa movimientos simples: avanza recto, para, gira, vuelve a avanzar. Una curva hecha con tecla y media se repite peor.
+- Las pausas al inicio y al final se quitan solas (se puede desactivar en Parámetros).
+- Al reproducir, la rutina se repite **por tiempo**, sin corregir la posición. Si una rueda patina, la batería está más baja o el piso es distinto, el robot puede terminar en otro lugar. Cuando esté listo el control de velocidad de las ruedas, la repetición será mucho más precisa.
+
+## 6. Pestaña Rutinas
+
+![](img/rutinas.png)
+
+### Biblioteca (izquierda)
+Muestra todas las rutinas guardadas: **Grabar nueva**, **Renombrar** (también con doble clic), **Duplicar**, **Importar…** (un `.json` de otra compu), **Eliminar** y **Abrir carpeta**.
+
+### Segmentos (centro)
+Cada fila es un tramo del recorrido y se puede **editar**: haz doble clic en un número y escribe otro.
+
+| Columna | Qué es |
+|---|---|
+| **v (avance)** | −1 a 1. Positivo = adelante, negativo = atrás. 0.5 = mitad de la velocidad máxima. |
+| **w (giro)** | −1 a 1. Positivo = gira a la izquierda, negativo = a la derecha. |
+| **Duración** | Segundos que dura el tramo. |
+| **Qué hace** | Descripción automática (ej. *Adelante 50%, gira izq. 20%*). |
+
+Con **+ Agregar**, **− Quitar**, **↑ ↓** cambias la lista. Los cambios no se guardan hasta pulsar **Guardar cambios**. Si cambias de rutina sin guardar, el programa te pregunta.
+
+### Vista previa (derecha)
+Dibuja el recorrido **esperado** (línea morada; punto verde = inicio, cuadro rojo = final) y, si existe, el **medido al grabar** (línea punteada azul). La vista previa usa *v máx.* y *ω máx.* de Parámetros → Robot: mide esos valores en el robot real para que la vista previa se parezca a lo que pasa.
+
+Con **Mostrar en el mapa** activado, la ruta también se dibuja en la pestaña Robot, saliendo desde donde está el robot.
+
+### Reproducir
+
+| Opción | Qué hace |
+|---|---|
+| **Velocidad** | 0.25× a 3×. Repite el **mismo recorrido** más lento o más rápido (escala v, w y los tiempos). Si a esa velocidad algo pasa de 1, se recorta y aparece un aviso, porque el recorrido cambia. |
+| **Repeticiones** | Cuántas veces seguidas. |
+| **Espejo** | Invierte los giros: lo que iba a la izquierda va a la derecha. Sirve para pistas simétricas. |
+| **De regreso** | Recorre la ruta al revés y en reversa, para volver al punto de inicio. |
+
+Hay **dos formas de reproducir**:
+
+| | **Desde la PC** (▶ Reproducir, F5) | **En la STM32** (Subir / Ejecutar) |
+|---|---|---|
+| Cómo funciona | La GUI manda cada comando por Bluetooth en su momento. | La rutina se copia a la STM32 (máx. 128 segmentos) y la STM32 la corre sola. |
+| Si se cae el Bluetooth | El robot frena en 0.5 s (watchdog). | El robot sigue con la rutina. |
+| Precisión de tiempos | Depende del Bluetooth (±20–50 ms). | Exacta (reloj de la STM32). |
+| Cuándo usarla | Para probar y ajustar. | Para la corrida "buena" o la demostración. |
+
+En las dos, la barra de progreso y la tabla marcan el segmento actual. **Detener**, **Espacio** o **tocar cualquier tecla de movimiento** cortan la reproducción: siempre puedes tomar el control a mano.
+
+### Exportar
+- **Exportar .json**: copia del archivo, por ejemplo para pasársela a alguien del equipo.
+- **Exportar .h**: arreglo de C (`static const BeatrixSegment routine_x[] = {...}`) para dejar la rutina fija dentro del firmware.
+
+## 7. Pestaña Robot
+
+![](img/robot.png)
+
+- **Mapa**: posición estimada del robot (odometría con los encoders y el yaw del IMU), su rastro y el contorno real de Beatrix, con medidas sacadas del modelo CAD (`AutonomousVehicle.STEP`).
+- **Haces**: el cono de cada HC-SR04, con largo igual a la distancia medida. Verde = libre, amarillo = más cerca que *Bajar vel.*, rojo = más cerca que *Frenar*.
+- **Distancias**: las 4 lecturas en barras.
+- **Odometría**: x, y, θ, distancia recorrida, v y ω.
+- **Sensores crudos**: cuentas de los encoders, yaw del IMU y a cuántos Hz llega la telemetría.
+- **Reiniciar odometría** pone x = y = θ = 0 (y manda `Z` para que la STM32 ponga sus encoders en cero). Hazlo en el punto de inicio, antes de grabar o reproducir.
+
+> El mapa solo se mueve si el firmware manda la línea `TEL` (ver [sección 13](#13-lo-que-necesita-el-firmware)). En modo Demo también aparecen las paredes de la pista simulada.
+
+## 8. Pestaña Pines
+
+![](img/pines.png)
+
+Aquí se define **a qué pin de la Nucleo va cada sensor**. Si conectaste algo mal, lo cambias aquí y el programa revisa que sea válido.
+
+**Cambiar un pin:** haz clic en la celda **Pin** y elige de la lista, o escribe `D10`, `A0` o `PB6` y presiona Enter. Se guarda solo.
+
+**Estado** de cada señal:
+
+| Marca | Significado |
+|---|---|
+| ✓ verde | Correcto. *Periférico* dice qué configurar en CubeMX (ej. *TIM1 encoder*, *USART6*, *I2C1*). |
+| ! amarillo | Funciona, pero hay algo que saber (ej. *PB3 también es SWO*). |
+| ✗ rojo | **No va a funcionar**: pin repetido, SCL/SDA invertidos, TX y RX de distinto USART, encoder sin canales del mismo timer, etc. |
+| · gris | Pendiente (todavía no se asigna). |
+
+![](img/pines_error.png)
+
+*Ejemplo: con el SCL del IMU en D14 (PB9) el programa avisa que PB9 es SDA y que probablemente están invertidos.*
+
+**Headers Arduino** (derecha) muestra qué ocupa cada pin D0–D15 / A0–A5. Los colores indican el grupo y el rojo marca un conflicto.
+
+**Posición de cada ultrasónico:** dice qué sensor (US1–US4, que llegan como d1–d4 en la telemetría) está en qué lugar del robot (frontal izq./der., lateral izq./der.). Así el mapa dibuja cada haz en su lugar.
+
+**Firmware:**
+- **Generar beatrix_pins.h…** crea una cabecera con un `#define` por pin (`US1_ECHO_PORT`, `US1_ECHO_PIN`…) y, al final, la lista de lo que hay que configurar en CubeMX. Cópiala a `Core/Inc` del proyecto.
+- **Copiar lista para CubeMX** copia esa lista al portapapeles.
+- **Enviar pines GPIO a la STM32** manda `P,<señal>,<pin>` para las señales que se pueden cambiar **en caliente** (columna *En caliente* = sí: TRIG, ECHO, IN1, IN2), sin recompilar.
+
+> **Qué se puede cambiar en caliente y qué no.** Los encoders (timer en modo encoder), el I2C del IMU, el UART del Bluetooth y el PWM de los motores dependen de la configuración del `.ioc`. Para esos hay que cambiar el pin en CubeMX, regenerar el código y volver a compilar; la pestaña te dice si el pin nuevo sirve antes de que lo hagas.
+
+## 9. Pestaña Parámetros
+
+![](img/parametros.png)
+
+### Parámetros del firmware
+Una tabla de **nombre → valor** que se manda como `K,<nombre>,<valor>`. El firmware los lee con `CtrlLink_Param("kp", 1.2f)`, así que puedes ajustar ganancias o distancias **sin recompilar**.
+
+- **Enviar seleccionado / Enviar todos**. Con **Enviar todos al conectar** se mandan solos cada vez que te conectas.
+- **+ Agregar** para crear los que necesite tu controlador cuando esté el modelo de la planta.
+
+| Parámetro | Para qué |
+|---|---|
+| `kp`, `ki`, `kd` | Ganancias del controlador (pendiente). |
+| `ts_ms` | Periodo de muestreo del lazo. |
+| `d_stop`, `d_slow` | Distancias de la evasión (cm). |
+| `v_evasion` | Velocidad de crucero en evasión (0–1). |
+
+### Robot
+Medidas para la odometría y la vista previa. El diámetro de rueda (104.1 mm) y la vía (197.1 mm) vienen del STEP.
+
+- **Cuentas por vuelta de rueda** = PPR del encoder × 4 × reducción del motorreductor. El JGA25-371 tiene 11 PPR; la reducción depende del modelo. Para medirla: marca una rueda, dale 10 vueltas a mano y divide las cuentas entre 10.
+- **v máx.** y **ω máx.**: velocidad real con v = 1 y w = 1. Mídelas: corre 2 s en línea recta a v = 1 y divide la distancia entre 2.
+
+### Datos
+- **Carpeta de datos** (ver [sección 12](#12-dónde-se-guardan-las-cosas)).
+- **Guardar cada sesión en CSV**: guarda todo lo que llega en `logs/`, en dos archivos (control y telemetría). Útil para el reporte.
+- **Cuenta regresiva**, **Quitar pausas** y **Reconectar solo**.
+
+## 10. Pestaña Respuesta
+
+- Gráfica de arriba: **r** (punteada) y **y**, más el **error** si activas la casilla. Gráfica de abajo: **u**.
+- **Ventana**: cuántos segundos se ven.
+- **Pausar** congela la gráfica y deja hacer zoom con la rueda del mouse y arrastrar.
+- **Auto-escala** ajusta el eje vertical solo. Si la quitas, puedes hacer zoom vertical.
+- **Exportar CSV** guarda los datos (t, r, y, u) y **Imagen** guarda la gráfica en PNG.
+- **Último escalón** (panel izquierdo) calcula **Mp**, **tr** (10–90 %), **ts** (banda del 2 %) y el **error en estado estacionario** del último cambio de referencia.
+
+## 11. Atajos de teclado
+
+| Atajo | Acción |
+|---|---|
+| **Espacio** / **Esc** | Paro (y corta rutinas y evasión) |
+| **W A S D** / flechas | Manejar (modo manual) |
+| **Ctrl+R** | Empezar / terminar grabación |
+| **F5** | Reproducir la rutina seleccionada |
+| **Ctrl+1 / 2 / 3** | Modo Auto / Manual / Evasión |
+| **F1** | Este manual |
+
+## 12. Dónde se guardan las cosas
+
+Todo va a **Documentos\Beatrix** (se puede cambiar en Parámetros → Datos):
+
+```
+Documentos\Beatrix\
+  rutinas\        un .json por rutina
+  logs\           sesiones en CSV (si está activado)
+  pines.json      mapa de pines
+  config.json     parámetros, medidas del robot y opciones
+```
+
+Las rutinas se guardan en **JSON** porque es texto legible, se puede editar a mano, se puede subir a git junto con el código y se puede convertir a C. Así se ve una:
+
+```json
+{
+ "format": "beatrix-routine",
+ "name": "Pista 1",
+ "segments": [
+  [0.5, 0.0, 1.86],
+  [0.0, 0.5, 0.16],
+  [0.5, 0.0, 0.99]
+ ]
+}
+```
+
+Cada segmento es `[v, w, duración en s]`.
+
+## 13. Lo que necesita el firmware
+
+Los archivos están en `firmware/stm32/` del repo: `ctrl_link.c/.h` (cópialos a `Core/Src` y `Core/Inc`), `beatrix_pins.h` (se genera desde la pestaña Pines) y `main_example.c` (muestra dónde va cada cosa). En resumen:
+
+```c
+CtrlLink_Init(&huart6, 1.0f);
+while (1) {
+    CtrlLink_Poll();                                   // comandos de la GUI
+    if (tick) {                                        // cada 10 ms
+        float v = 0, w = 0;
+        if (CtrlLink_RoutineUpdate(10, &v, &w)) { }    // rutina guardada en la STM32
+        else if (ctrl.mode == CTRL_MODE_MANUAL) { v = CtrlLink_ManualV(); w = CtrlLink_ManualW(); }
+        else if (ctrl.mode == CTRL_MODE_AVOID)  { /* tu evasión */ }
+        else { /* tu controlador con ctrl.ref y CtrlLink_Param("kp", ...) */ }
+        set_motors(v, w);
+        CtrlLink_SendTelemetry(encL, encR, yaw, d1, d2, d3, d4);   // ~10 Hz
+        CtrlLink_Send(ctrl.ref, y, u);                             // ~10 Hz
+    }
+}
+```
+
+**Ancho de banda:** a 9600 baud caben unos 960 bytes/s, que alcanzan para la telemetría a ~10 Hz más r, y, u a ~10 Hz. Para gráficas más finas, configura el HC-05 a 115200 (README → *Ancho de banda*).
+
+El protocolo completo está en el README.
+
+## 14. Problemas comunes
+
+| Síntoma | Qué revisar |
+|---|---|
+| No aparece ningún puerto [BT] | Empareja el HC-05 en Windows. Pulsa ↻. |
+| "Access denied" / "PermissionError" | Otro programa tiene abierto el COM (monitor serial de CubeIDE, PuTTY, Arduino). Ciérralo. |
+| *Conectado · sin datos* | Prueba el otro COM del módulo. Revisa los baudios y que TX/RX estén cruzados (TX de la STM32 → RXD del HC-05). Abre la Consola para ver si llega algo. |
+| Basura rara en la consola | Los baudios no coinciden entre el HC-05, la STM32 y la GUI. |
+| El mapa no se mueve | El firmware no manda `TEL`, o *Cuentas por vuelta* está mal. Activa *Mostrar TEL* en la Consola. |
+| El robot gira al revés en el mapa | Un encoder cuenta al revés: niega su lectura en el firmware. |
+| Un haz aparece en el lugar equivocado | Corrige la *Posición de cada ultrasónico* en la pestaña Pines. |
+| La rutina no termina donde debería | Normal en lazo abierto. Graba más lento, con movimientos simples, y mide v máx. / ω máx. Para la corrida final usa *Ejecutar en la STM32*. |
+| "rutina llena" | La STM32 guarda 128 segmentos. Simplifica la rutina o reprodúcela desde la PC. |
+| La rutina se corta sola | Tocaste una tecla de movimiento, o el Bluetooth se cayó (reproducción desde la PC). |

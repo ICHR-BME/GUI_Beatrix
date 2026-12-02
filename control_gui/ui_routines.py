@@ -1,0 +1,533 @@
+"""Pestaña Rutinas: biblioteca, editor de segmentos, vista previa y reproducción."""
+from __future__ import annotations
+
+import math
+import os
+import shutil
+
+import pyqtgraph as pg
+from PySide6.QtCore import Qt, QUrl
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDoubleSpinBox, QFileDialog,
+                               QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
+                               QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QProgressBar,
+                               QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout,
+                               QWidget)
+
+from . import routines as R
+from . import storage
+from . import theme as T
+from .ui_common import button, card, legend, muted, style_plot
+
+MAX_ONBOARD = 128
+
+
+def describe(v: float, w: float) -> str:
+    if abs(v) < 1e-3 and abs(w) < 1e-3:
+        return "Pausa"
+    parts = []
+    if abs(v) >= 1e-3:
+        parts.append(("Adelante" if v > 0 else "Atrás") + f" {abs(v) * 100:.0f}%")
+    if abs(w) >= 1e-3:
+        parts.append(("gira izq." if w > 0 else "gira der.") + f" {abs(w) * 100:.0f}%")
+    s = ", ".join(parts)
+    return s[0].upper() + s[1:]
+
+
+def fmt_dur(s: float) -> str:
+    m, sec = divmod(s, 60)
+    return f"{int(m)}:{sec:04.1f}" if m else f"{sec:.1f} s"
+
+
+class RoutinesTab(QWidget):
+    def __init__(self, ctx) -> None:
+        super().__init__()
+        self.ctx = ctx
+        self.current: R.Routine | None = None
+        self.dirty = False
+        self._loading = False
+
+        h = QHBoxLayout(self)
+        h.setContentsMargins(0, 0, 0, 0)
+        split = QSplitter(Qt.Horizontal)
+        split.setChildrenCollapsible(False)
+        h.addWidget(split)
+
+        # ---------------- biblioteca
+        lib, ll = card("Rutinas guardadas")
+        lib.setMinimumWidth(250)
+        row = QHBoxLayout()
+        self.rec_btn = button("●  Grabar nueva", "rec", "Graba lo que hagas en modo manual (Ctrl+R)",
+                              slot=lambda: self.ctx.toggle_record(), checkable=True)
+        row.addWidget(self.rec_btn, 1)
+        ll.addLayout(row)
+        self.list = QListWidget()
+        self.list.currentRowChanged.connect(self._on_select)
+        self.list.itemDoubleClicked.connect(lambda *_: self.rename())
+        ll.addWidget(self.list, 1)
+        g = QGridLayout()
+        g.setSpacing(6)
+        g.addWidget(button("Renombrar", "", slot=self.rename), 0, 0)
+        g.addWidget(button("Duplicar", "", slot=self.duplicate), 0, 1)
+        g.addWidget(button("Importar…", "", "Copia un .json de rutina a la carpeta", slot=self.import_file), 1, 0)
+        g.addWidget(button("Eliminar", "danger", slot=self.delete), 1, 1)
+        ll.addLayout(g)
+        ll.addWidget(button("Abrir carpeta", "ghost", slot=self.open_folder))
+        self.folder_lbl = muted("")
+        ll.addWidget(self.folder_lbl)
+        split.addWidget(lib)
+
+        # ---------------- detalle
+        det = QWidget()
+        dv = QVBoxLayout(det)
+        dv.setContentsMargins(12, 0, 0, 0)
+        dv.setSpacing(12)
+
+        head, hl = card()
+        r1 = QHBoxLayout()
+        self.title = QLabel("Selecciona o graba una rutina", objectName="h2")
+        r1.addWidget(self.title, 1)
+        self.meta = muted("", wrap=False)
+        r1.addWidget(self.meta)
+        hl.addLayout(r1)
+        self.notes = QLineEdit()
+        self.notes.setPlaceholderText("Notas (ej. pista del examen, empezar pegado a la pared izquierda)")
+        self.notes.textEdited.connect(self._mark_dirty)
+        hl.addWidget(self.notes)
+        dv.addWidget(head)
+
+        mid = QSplitter(Qt.Horizontal)
+        mid.setChildrenCollapsible(False)
+        # tabla de segmentos
+        tc, tl = card("Segmentos")
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["v (avance)", "w (giro)", "Duración [s]", "Qué hace"])
+        self.table.verticalHeader().setDefaultSectionSize(28)
+        self.table.horizontalHeader().setSectionResizeMode(3, QHeaderView.Stretch)
+        for c in range(3):
+            self.table.horizontalHeader().setSectionResizeMode(c, QHeaderView.ResizeToContents)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setAlternatingRowColors(True)
+        self.table.itemChanged.connect(self._on_cell)
+        tl.addWidget(self.table, 1)
+        tb = QHBoxLayout()
+        tb.setSpacing(6)
+        tb.addWidget(button("+ Agregar", "", "Agrega un segmento después del seleccionado", slot=self.add_row))
+        tb.addWidget(button("− Quitar", "", slot=self.remove_rows))
+        tb.addWidget(button("↑", "", "Subir", slot=lambda: self.move_row(-1)))
+        tb.addWidget(button("↓", "", "Bajar", slot=lambda: self.move_row(1)))
+        tb.addStretch(1)
+        self.save_btn = button("Guardar cambios", "primary", slot=self.save_current)
+        self.save_btn.setEnabled(False)
+        tb.addWidget(self.save_btn)
+        tl.addLayout(tb)
+        tl.addWidget(muted("v y w van de −1 a 1 (fracción de la velocidad máxima). w > 0 gira a la izquierda."))
+        mid.addWidget(tc)
+
+        # vista previa
+        pc, pl = card("Vista previa del recorrido")
+        self.pw = pg.PlotWidget()
+        self.pw.setBackground(T.BG_SURFACE)
+        self.pp = self.pw.getPlotItem()
+        style_plot(self.pp, "y [m]", "x [m]")
+        self.pp.setAspectLocked(True)
+        legend(self.pp)
+        self.c_pred = self.pp.plot(name="Esperado (modelo)", pen=pg.mkPen(T.C_E, width=2))
+        self.c_meas = self.pp.plot(name="Medido al grabar", pen=pg.mkPen(T.C_Y, width=1.5, style=Qt.DashLine))
+        self.c_start = pg.ScatterPlotItem(size=10, brush=pg.mkBrush(T.OK), pen=None)
+        self.c_end = pg.ScatterPlotItem(size=10, brush=pg.mkBrush(T.ERR), pen=None, symbol="s")
+        self.pp.addItem(self.c_start)
+        self.pp.addItem(self.c_end)
+        pl.addWidget(self.pw, 1)
+        self.pred_hint = muted("")
+        pl.addWidget(self.pred_hint)
+        mid.addWidget(pc)
+        mid.setSizes([520, 420])
+        dv.addWidget(mid, 1)
+
+        # reproducción
+        rc, rl = card("Reproducir")
+        o = QHBoxLayout()
+        o.setSpacing(10)
+        o.addWidget(QLabel("Velocidad", objectName="muted"))
+        self.speed = QDoubleSpinBox()
+        self.speed.setRange(0.25, 3.0)
+        self.speed.setSingleStep(0.25)
+        self.speed.setValue(1.0)
+        self.speed.setSuffix(" ×")
+        self.speed.setToolTip("Mismo recorrido, más rápido o más lento (escala v, w y tiempos)")
+        self.speed.valueChanged.connect(self.update_preview)
+        o.addWidget(self.speed)
+        o.addWidget(QLabel("Repeticiones", objectName="muted"))
+        self.loops = QSpinBox()
+        self.loops.setRange(1, 99)
+        self.loops.valueChanged.connect(self.update_preview)
+        o.addWidget(self.loops)
+        self.mirror = QCheckBox("Espejo")
+        self.mirror.setToolTip("Invierte los giros (lo que era a la izquierda va a la derecha)")
+        self.mirror.toggled.connect(self.update_preview)
+        o.addWidget(self.mirror)
+        self.reverse = QCheckBox("De regreso")
+        self.reverse.setToolTip("Recorre la ruta al revés, en marcha atrás, para volver al inicio")
+        self.reverse.toggled.connect(self.update_preview)
+        o.addWidget(self.reverse)
+        self.show_on_map = QCheckBox("Mostrar en el mapa")
+        self.show_on_map.setChecked(True)
+        self.show_on_map.toggled.connect(self.update_preview)
+        o.addWidget(self.show_on_map)
+        o.addStretch(1)
+        rl.addLayout(o)
+
+        p = QHBoxLayout()
+        p.setSpacing(6)
+        self.play_btn = button("▶  Reproducir desde la PC", "play",
+                               "La GUI manda los comandos por Bluetooth con el tiempo de cada segmento (F5)",
+                               slot=self.play)
+        p.addWidget(self.play_btn)
+        self.stop_btn = button("■  Detener", "danger", slot=lambda: self.ctx.stop_playback(user=True))
+        p.addWidget(self.stop_btn)
+        p.addSpacing(12)
+        p.addWidget(button("Subir a la STM32", "", "Guarda la rutina en la STM32 (Q,C + Q,A…)",
+                           slot=self.upload))
+        p.addWidget(button("Ejecutar en la STM32", "", "La STM32 corre la rutina sola, sin depender del Bluetooth",
+                           slot=self.run_onboard))
+        p.addStretch(1)
+        p.addWidget(button("Exportar .h", "ghost", "Arreglo de C para dejar la rutina fija en el firmware",
+                           slot=self.export_c))
+        p.addWidget(button("Exportar .json", "ghost", slot=self.export_json))
+        rl.addLayout(p)
+        pr = QHBoxLayout()
+        self.progress = QProgressBar()
+        self.progress.setRange(0, 1000)
+        pr.addWidget(self.progress, 1)
+        self.prog_lbl = muted("Listo.", wrap=False)
+        self.prog_lbl.setMinimumWidth(260)
+        pr.addWidget(self.prog_lbl)
+        rl.addLayout(pr)
+        dv.addWidget(rc)
+        split.addWidget(det)
+        split.setSizes([280, 1000])
+
+        self.refresh_list()
+
+    # ------------------------------------------------ biblioteca
+    def refresh_list(self, select_file: str | None = None) -> None:
+        folder = storage.routines_dir()
+        self.folder_lbl.setText(folder)
+        keep = select_file or (self.current.file if self.current else None)
+        self.items = R.list_folder(folder)
+        self.list.blockSignals(True)
+        self.list.clear()
+        sel = -1
+        for i, r in enumerate(self.items):
+            it = QListWidgetItem(f"{r.name}\n{len(r.segments)} seg · {fmt_dur(r.duration)}"
+                                 + (" · ruta medida" if r.path else ""))
+            it.setToolTip(f"{os.path.basename(r.file)}\nGrabada: {r.created}\n{r.notes}")
+            self.list.addItem(it)
+            if keep and os.path.normcase(r.file) == os.path.normcase(keep):
+                sel = i
+        self.list.blockSignals(False)
+        if self.items:
+            self.list.setCurrentRow(sel if sel >= 0 else 0)
+            self._on_select(self.list.currentRow())
+        else:
+            self.current = None
+            self._show(None)
+
+    def _on_select(self, row: int) -> None:
+        if self.dirty and self.current and not self._confirm_discard():
+            return
+        self.current = self.items[row] if 0 <= row < len(self.items) else None
+        self._show(self.current)
+
+    def _confirm_discard(self) -> bool:
+        r = QMessageBox.question(self, "Cambios sin guardar",
+                                 f"La rutina «{self.current.name}» tiene cambios sin guardar. ¿Guardarlos?",
+                                 QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
+        if r == QMessageBox.Save:
+            self.save_current()
+        return r != QMessageBox.Cancel
+
+    def _show(self, r: R.Routine | None) -> None:
+        self._loading = True
+        self.table.setRowCount(0)
+        if r is None:
+            self.title.setText("Selecciona o graba una rutina")
+            self.meta.setText("")
+            self.notes.setText("")
+        else:
+            self.title.setText(r.name)
+            self.meta.setText(f"{len(r.segments)} segmentos · {fmt_dur(r.duration)} · {r.created}")
+            self.notes.setText(r.notes)
+            for s in r.segments:
+                self._append_row(s)
+        self._loading = False
+        self.dirty = False
+        self.save_btn.setEnabled(False)
+        self.update_preview()
+
+    def _append_row(self, s: R.Segment, at: int | None = None) -> None:
+        row = self.table.rowCount() if at is None else at
+        self.table.insertRow(row)
+        for c, val in enumerate((s.v, s.w, s.dt)):
+            it = QTableWidgetItem(f"{val:.3f}" if c < 2 else f"{val:.2f}")
+            it.setTextAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            self.table.setItem(row, c, it)
+        d = QTableWidgetItem(describe(s.v, s.w))
+        d.setFlags(d.flags() & ~Qt.ItemIsEditable)
+        d.setForeground(pg.mkColor(T.H_TEXT_2))
+        self.table.setItem(row, 3, d)
+
+    def segments(self) -> list[R.Segment]:
+        out = []
+        for r in range(self.table.rowCount()):
+            try:
+                v = float(self.table.item(r, 0).text())
+                w = float(self.table.item(r, 1).text())
+                dt = float(self.table.item(r, 2).text())
+            except (ValueError, AttributeError):
+                continue
+            out.append(R.Segment(max(-1, min(1, v)), max(-1, min(1, w)), max(0.0, dt)))
+        return out
+
+    def options(self) -> R.PlayOptions:
+        return R.PlayOptions(self.speed.value(), self.loops.value(), self.mirror.isChecked(),
+                             self.reverse.isChecked())
+
+    def _on_cell(self, item: QTableWidgetItem) -> None:
+        if self._loading:
+            return
+        if item.column() < 3:
+            try:
+                val = float(item.text().replace(",", "."))
+                lim = (-1, 1) if item.column() < 2 else (0, 3600)
+                val = max(lim[0], min(lim[1], val))
+                self._loading = True
+                item.setText(f"{val:.3f}" if item.column() < 2 else f"{val:.2f}")
+                r = item.row()
+                v = float(self.table.item(r, 0).text())
+                w = float(self.table.item(r, 1).text())
+                self.table.item(r, 3).setText(describe(v, w))
+                self._loading = False
+            except (ValueError, AttributeError):
+                self._loading = False
+        self._mark_dirty()
+
+    def _mark_dirty(self, *_) -> None:
+        if self.current is None or self._loading:
+            return
+        self.dirty = True
+        self.save_btn.setEnabled(True)
+        self.update_preview()
+
+    # ------------------------------------------------ edición
+    def add_row(self) -> None:
+        if self.current is None:
+            self.current = R.Routine(name="Rutina nueva")
+            self.title.setText(self.current.name)
+        sel = self.table.currentRow()
+        self._loading = True
+        self._append_row(R.Segment(0.5, 0.0, 1.0), sel + 1 if sel >= 0 else None)
+        self._loading = False
+        self._mark_dirty()
+
+    def remove_rows(self) -> None:
+        rows = sorted({i.row() for i in self.table.selectedIndexes()}, reverse=True)
+        for r in rows:
+            self.table.removeRow(r)
+        if rows:
+            self._mark_dirty()
+
+    def move_row(self, d: int) -> None:
+        r = self.table.currentRow()
+        n = r + d
+        if r < 0 or not (0 <= n < self.table.rowCount()):
+            return
+        segs = self.segments()
+        segs[r], segs[n] = segs[n], segs[r]
+        self._loading = True
+        self.table.setRowCount(0)
+        for s in segs:
+            self._append_row(s)
+        self._loading = False
+        self.table.selectRow(n)
+        self._mark_dirty()
+
+    def save_current(self) -> None:
+        if self.current is None:
+            return
+        self.current.segments = self.segments()
+        self.current.notes = self.notes.text()
+        R.save(self.current, storage.routines_dir())
+        self.dirty = False
+        self.save_btn.setEnabled(False)
+        self.ctx.log("sys", f"Rutina guardada: {self.current.file}")
+        self.refresh_list(self.current.file)
+
+    def add_recorded(self, r: R.Routine) -> None:
+        R.save(r, storage.routines_dir())
+        self.dirty = False
+        self.refresh_list(r.file)
+
+    def rename(self) -> None:
+        if not self.current:
+            return
+        name, ok = QInputDialog.getText(self, "Renombrar", "Nombre:", text=self.current.name)
+        if ok and name.strip():
+            old = self.current.file
+            self.current.name = name.strip()
+            self.current.file = ""
+            self.current.segments = self.segments()
+            R.save(self.current, storage.routines_dir())
+            if old and os.path.exists(old) and os.path.normcase(old) != os.path.normcase(self.current.file):
+                os.remove(old)
+            self.refresh_list(self.current.file)
+
+    def duplicate(self) -> None:
+        if not self.current:
+            return
+        r = R.Routine(name=self.current.name + " (copia)", segments=self.segments(),
+                      notes=self.notes.text(), speed_pct=self.current.speed_pct,
+                      path=self.current.path, encoders=self.current.encoders)
+        R.save(r, storage.routines_dir())
+        self.refresh_list(r.file)
+
+    def delete(self) -> None:
+        if not self.current:
+            return
+        if QMessageBox.question(self, "Eliminar rutina",
+                                f"¿Eliminar «{self.current.name}»? No se puede deshacer.") != QMessageBox.Yes:
+            return
+        if self.current.file and os.path.exists(self.current.file):
+            os.remove(self.current.file)
+        self.current = None
+        self.dirty = False
+        self.refresh_list()
+
+    def import_file(self) -> None:
+        paths, _ = QFileDialog.getOpenFileNames(self, "Importar rutinas", "", "Rutinas (*.json)")
+        last = None
+        for p in paths:
+            try:
+                r = R.load(p)
+            except Exception as exc:  # noqa: BLE001
+                QMessageBox.warning(self, "Importar", f"{os.path.basename(p)}: {exc}")
+                continue
+            dst = os.path.join(storage.routines_dir(), os.path.basename(p))
+            if os.path.normcase(os.path.abspath(p)) != os.path.normcase(os.path.abspath(dst)):
+                if os.path.exists(dst):
+                    r.file = ""
+                    R.save(r, storage.routines_dir())
+                    dst = r.file
+                else:
+                    shutil.copyfile(p, dst)
+            last = dst
+        if last:
+            self.refresh_list(last)
+
+    def open_folder(self) -> None:
+        QDesktopServices.openUrl(QUrl.fromLocalFile(storage.routines_dir()))
+
+    def export_c(self) -> None:
+        if not self.current:
+            return
+        segs, clipped = R.apply_options(self.segments(), self.options())
+        path, _ = QFileDialog.getSaveFileName(self, "Exportar a C", f"routine_{R.slug(self.current.name).lower()}.h",
+                                              "Cabecera C (*.h)")
+        if path:
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(R.export_c(self.current, segs))
+            self.ctx.log("sys", f"Exportado {path}" + (" (se recortaron velocidades > 1)" if clipped else ""))
+
+    def export_json(self) -> None:
+        if not self.current:
+            return
+        path, _ = QFileDialog.getSaveFileName(self, "Exportar rutina", R.slug(self.current.name) + ".json",
+                                              "Rutina (*.json)")
+        if path:
+            r = R.Routine(**{**self.current.__dict__, "segments": self.segments(), "file": ""})
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(R.dumps(r))
+
+    # ------------------------------------------------ vista previa
+    def update_preview(self, *_) -> None:
+        segs = self.segments() if self.current else []
+        if not segs:
+            for c in (self.c_pred, self.c_meas):
+                c.setData([], [])
+            self.c_start.setData([], [])
+            self.c_end.setData([], [])
+            self.pred_hint.setText("")
+            self.ctx.robot_tab.set_overlay(None, None)
+            return
+        segs2, clipped = R.apply_options(segs, self.options())
+        g = self.ctx.geom
+        xs, ys = R.predict_path(segs2, g.v_max, g.w_max)
+        self.c_pred.setData(xs, ys)
+        self.c_start.setData([xs[0]], [ys[0]])
+        self.c_end.setData([xs[-1]], [ys[-1]])
+        if self.current.path and not (self.mirror.isChecked() or self.reverse.isChecked()):
+            p = self.current.path
+            x0, y0 = p[0][1], p[0][2]
+            th0 = p[0][3]
+            c, s = math.cos(-th0), math.sin(-th0)
+            self.c_meas.setData([c * (q[1] - x0) - s * (q[2] - y0) for q in p],
+                                [s * (q[1] - x0) + c * (q[2] - y0) for q in p])
+        else:
+            self.c_meas.setData([], [])
+        total = sum(s.dt for s in segs2)
+        txt = (f"Modelo uniciclo con v_max = {g.v_max:.2f} m/s y ω_max = {g.w_max:.1f} rad/s "
+               f"(Parámetros → Robot). Duración: {fmt_dur(total)}.")
+        if clipped:
+            txt += " ⚠ A esa velocidad algunos segmentos pasan de 1 y se recortan: el recorrido cambia."
+        self.pred_hint.setText(txt)
+        if self.show_on_map.isChecked():
+            self.ctx.robot_tab.set_overlay(xs, ys)
+        else:
+            self.ctx.robot_tab.set_overlay(None, None)
+
+    # ------------------------------------------------ reproducción
+    def _ready_segments(self) -> list[R.Segment] | None:
+        if not self.current:
+            QMessageBox.information(self, "Rutinas", "Primero selecciona una rutina.")
+            return None
+        segs, _ = R.apply_options(self.segments(), self.options())
+        if not segs:
+            QMessageBox.information(self, "Rutinas", "La rutina no tiene segmentos.")
+            return None
+        return segs
+
+    def play(self) -> None:
+        segs = self._ready_segments()
+        if segs:
+            self.ctx.start_playback(segs, self.current.name)
+
+    def upload(self) -> bool:
+        segs = self._ready_segments()
+        if not segs:
+            return False
+        base = R.apply_options(self.segments(), R.PlayOptions(self.speed.value(), 1,
+                                                                self.mirror.isChecked(), self.reverse.isChecked()))[0]
+        if len(base) > MAX_ONBOARD:
+            QMessageBox.warning(self, "Subir a la STM32",
+                                f"La rutina tiene {len(base)} segmentos y la STM32 guarda {MAX_ONBOARD}. "
+                                "Quita segmentos o reprodúcela desde la PC.")
+            return False
+        self._uploaded_len = len(base)
+        return self.ctx.upload_routine(base, self.current.name)
+
+    def run_onboard(self) -> None:
+        if not self.upload():
+            return
+        self.ctx.run_onboard(self.loops.value(), getattr(self, "_uploaded_len", 0))
+
+    def set_progress(self, frac: float, text: str, row: int | None = None) -> None:
+        self.progress.setValue(int(max(0.0, min(1.0, frac)) * 1000))
+        self.prog_lbl.setText(text)
+        if row is not None and 0 <= row < self.table.rowCount():
+            self.table.selectRow(row)
+
+    def set_recording(self, on: bool) -> None:
+        self.rec_btn.setText("■  Detener grabación" if on else "●  Grabar nueva")
+        self.rec_btn.setChecked(on)
+

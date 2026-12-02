@@ -1,5 +1,7 @@
 # Pines de Beatrix — NUCLEO-F446RE
 
+> Este mapa también está en la pestaña **Pines** de la GUI, que valida los cambios y genera `beatrix_pins.h`. Si cambias un pin, hazlo ahí y regenera el `.h`.
+
 Equivalencias Arduino → STM32 según UM1724 (tabla 19, NUCLEO-F446RE).
 
 | Señal | Header | Pin STM32 | Periférico sugerido (CubeMX) | Notas |
@@ -17,4 +19,4 @@ Equivalencias Arduino → STM32 según UM1724 (tabla 19, NUCLEO-F446RE).
 
 Ocupados por la placa: PA2/PA3 (USART2 → ST-Link VCP, el puerto USB), PA5 (LED LD2 = D13), PC13 (botón azul).
 
-Pendiente de definir: pines PWM y dirección de los motores. TIM2 (PA0/A0, PA1/A1) y TIM8 (PC8/PC9) siguen libres para PWM.
+Pendiente de definir: pines PWM y dirección de los motores, y los TRIG/ECHO de los ultrasónicos 2–4. TIM2 (PA0/A0, PA1/A1) y TIM8 (PC8/PC9) siguen libres para PWM.

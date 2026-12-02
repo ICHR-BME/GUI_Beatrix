@@ -1,9 +1,11 @@
 /*
- * ctrl_link.c — ver ctrl_link.h
- * Sin printf de flotantes (no hace falta -u _printf_float) y sin bloquear:
- * RX por interrupción byte a byte, TX por interrupción con buffer propio.
+ * ctrl_link.c — ver ctrl_link.h   (v2)
+ * Sin printf de flotantes y sin bloquear: RX por interrupción byte a byte,
+ * TX por interrupción; los mensajes cortos (OK, QS, QE…) esperan en una cola
+ * y salen desde CtrlLink_Poll() cuando el UART está libre.
  */
 #include "ctrl_link.h"
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -15,7 +17,32 @@ static uint8_t  s_rx_ring[256];
 static volatile uint8_t s_rx_head, s_rx_tail;   /* uint8_t: da la vuelta solo */
 static char     s_line[64];
 static uint8_t  s_line_len;
-static char     s_tx[96];
+static char     s_tx[112];
+
+/* cola de mensajes cortos */
+#define MSGQ_N   6u
+#define MSGQ_LEN 40u
+static char    s_msgq[MSGQ_N][MSGQ_LEN];
+static uint8_t s_msgq_head, s_msgq_count;
+
+/* parámetros */
+typedef struct { char name[12]; float value; } Param_t;
+static Param_t s_params[CTRL_LINK_MAX_PARAMS];
+static uint8_t s_nparams;
+
+/* pines */
+typedef struct { char name[12]; char pin[6]; } Pin_t;
+static Pin_t   s_pins[CTRL_LINK_MAX_PINS];
+static uint8_t s_npins;
+
+/* rutina */
+typedef struct { float v, w; uint32_t ms; } Seg_t;
+static Seg_t    s_segs[CTRL_LINK_MAX_SEGMENTS];
+static uint16_t s_nsegs;
+static volatile uint8_t  s_r_run;
+static uint16_t s_r_idx;
+static uint32_t s_r_t;
+static uint16_t s_r_loops;
 
 /* ------------------------------------------------------------ utilidades */
 static char *put_int(char *p, int32_t v)
@@ -47,7 +74,59 @@ static char *put_float(char *p, float x)
     return p;
 }
 
+/* float con 1 decimal (distancias, yaw) */
+static char *put_float1(char *p, float x)
+{
+    if (x != x) { memcpy(p, "nan", 3); return p + 3; }
+    int32_t s = (int32_t)(x * 10.0f + (x >= 0 ? 0.5f : -0.5f));
+    if (s < 0) { *p++ = '-'; s = -s; }
+    p = put_int(p, s / 10);
+    *p++ = '.';
+    *p++ = (char)('0' + s % 10);
+    return p;
+}
+
 static float clamp1(float x) { return x > 1.f ? 1.f : (x < -1.f ? -1.f : x); }
+
+static void copy_name(char *dst, const char *src, size_t n)
+{
+    size_t i = 0;
+    while (i < n - 1 && src[i] && src[i] != ',' && src[i] != '\r' && src[i] != '\n') { dst[i] = src[i]; i++; }
+    dst[i] = '\0';
+}
+
+static void queue_msg(const char *a, const char *b)
+{
+    if (s_msgq_count >= MSGQ_N) return;                 /* cola llena: se pierde */
+    char *d = s_msgq[(s_msgq_head + s_msgq_count) % MSGQ_N];
+    size_t n = 0;
+    while (*a && n < MSGQ_LEN - 2) d[n++] = *a++;
+    while (b && *b && n < MSGQ_LEN - 2) d[n++] = *b++;
+    d[n++] = '\n';
+    d[n] = '\0';
+    s_msgq_count++;
+}
+
+static void queue_msg_int(const char *prefix, int32_t v)
+{
+    char num[12];
+    char *e = put_int(num, v);
+    *e = '\0';
+    queue_msg(prefix, num);
+}
+
+static uint8_t uart_ready(void) { return s_huart->gState == HAL_UART_STATE_READY; }
+
+static void flush_queue(void)
+{
+    if (!s_msgq_count || !uart_ready()) return;
+    char *m = s_msgq[s_msgq_head];
+    size_t n = strlen(m);
+    memcpy(s_tx, m, n);
+    s_msgq_head = (uint8_t)((s_msgq_head + 1) % MSGQ_N);
+    s_msgq_count--;
+    HAL_UART_Transmit_IT(s_huart, (uint8_t *)s_tx, (uint16_t)n);
+}
 
 /* ------------------------------------------------------------ API */
 void CtrlLink_Init(UART_HandleTypeDef *huart, float initial_ref)
@@ -57,25 +136,101 @@ void CtrlLink_Init(UART_HandleTypeDef *huart, float initial_ref)
     ctrl.ref = initial_ref;
     s_rx_head = s_rx_tail = 0;
     s_line_len = 0;
+    s_msgq_head = s_msgq_count = 0;
+    s_nsegs = 0;
+    s_r_run = 0;
     HAL_UART_Receive_IT(s_huart, &s_rx_byte, 1);
+}
+
+static void set_param(const char *name, float v)
+{
+    for (uint8_t i = 0; i < s_nparams; i++)
+        if (strcmp(s_params[i].name, name) == 0) { s_params[i].value = v; return; }
+    if (s_nparams < CTRL_LINK_MAX_PARAMS) {
+        copy_name(s_params[s_nparams].name, name, sizeof(s_params[0].name));
+        s_params[s_nparams].value = v;
+        s_nparams++;
+    }
+}
+
+float CtrlLink_Param(const char *name, float default_value)
+{
+    for (uint8_t i = 0; i < s_nparams; i++)
+        if (strcmp(s_params[i].name, name) == 0) return s_params[i].value;
+    return default_value;
+}
+
+static void set_pin(const char *name, const char *pin)
+{
+    for (uint8_t i = 0; i < s_npins; i++)
+        if (strcmp(s_pins[i].name, name) == 0) { copy_name(s_pins[i].pin, pin, sizeof(s_pins[0].pin)); return; }
+    if (s_npins < CTRL_LINK_MAX_PINS) {
+        copy_name(s_pins[s_npins].name, name, sizeof(s_pins[0].name));
+        copy_name(s_pins[s_npins].pin, pin, sizeof(s_pins[0].pin));
+        s_npins++;
+    }
+}
+
+uint8_t CtrlLink_ParsePin(const char *t, GPIO_TypeDef **port, uint16_t *pin)
+{
+    if (!t || (t[0] != 'P' && t[0] != 'p')) return 0;
+    GPIO_TypeDef *p;
+    switch (t[1] | 0x20) {
+    case 'a': p = GPIOA; break;
+    case 'b': p = GPIOB; break;
+    case 'c': p = GPIOC; break;
+    case 'd': p = GPIOD; break;
+#ifdef GPIOH
+    case 'h': p = GPIOH; break;
+#endif
+    default: return 0;
+    }
+    char *end;
+    long n = strtol(t + 2, &end, 10);
+    if (end == t + 2 || n < 0 || n > 15) return 0;
+    *port = p;
+    *pin = (uint16_t)(1u << n);
+    return 1;
+}
+
+uint8_t CtrlLink_GetPin(const char *signal, GPIO_TypeDef **port, uint16_t *pin)
+{
+    for (uint8_t i = 0; i < s_npins; i++)
+        if (strcmp(s_pins[i].name, signal) == 0) return CtrlLink_ParsePin(s_pins[i].pin, port, pin);
+    return 0;
+}
+
+static void routine_stop(uint8_t notify)
+{
+    if (s_r_run && notify) queue_msg("QE", NULL);
+    s_r_run = 0;
 }
 
 static void handle_line(char *l)
 {
     char *a = strchr(l, ',');
     char *arg1 = a ? a + 1 : NULL;
+    char *b = arg1 ? strchr(arg1, ',') : NULL;
+    char *arg2 = b ? b + 1 : NULL;
     switch (l[0]) {
     case 'R': case 'r':
         if (arg1) { ctrl.ref = strtof(arg1, NULL); ctrl.rx_count++; }
         break;
     case 'M': case 'm':
-        if (arg1) { ctrl.manual = (uint8_t)(atoi(arg1) != 0); ctrl.v = ctrl.w = 0; ctrl.rx_count++; }
+        if (arg1) {
+            int m = atoi(arg1);
+            ctrl.mode = (uint8_t)(m < 0 ? 0 : (m > 2 ? 2 : m));
+            ctrl.manual = (uint8_t)(ctrl.mode == CTRL_MODE_MANUAL);
+            ctrl.v = ctrl.w = 0;
+            routine_stop(1);
+            ctrl.rx_count++;
+            queue_msg_int("OK modo ", ctrl.mode);
+        }
         break;
     case 'D': case 'd':
         if (arg1) {
-            char *b = strchr(arg1, ',');
             ctrl.v = clamp1(strtof(arg1, NULL));
-            ctrl.w = b ? clamp1(strtof(b + 1, NULL)) : 0.f;
+            ctrl.w = arg2 ? clamp1(strtof(arg2, NULL)) : 0.f;
             ctrl.last_drive_ms = HAL_GetTick();
             ctrl.rx_count++;
         }
@@ -83,6 +238,81 @@ static void handle_line(char *l)
     case 'S': case 's':
         ctrl.v = ctrl.w = 0;
         ctrl.stop = 1;
+        routine_stop(1);
+        ctrl.rx_count++;
+        break;
+    case 'K': case 'k':
+        if (arg1 && arg2) {
+            char name[12];
+            copy_name(name, arg1, sizeof(name));
+            set_param(name, strtof(arg2, NULL));
+            ctrl.rx_count++;
+            queue_msg("OK ", name);
+        }
+        break;
+    case 'P': case 'p':
+        if (arg1 && arg2) {
+            char name[12];
+            GPIO_TypeDef *port; uint16_t pin;
+            copy_name(name, arg1, sizeof(name));
+            if (CtrlLink_ParsePin(arg2, &port, &pin)) { set_pin(name, arg2); queue_msg("OK pin ", name); }
+            else queue_msg("ERR pin ", name);
+            ctrl.rx_count++;
+        }
+        break;
+    case 'Z': case 'z':
+        ctrl.zero = 1;
+        ctrl.rx_count++;
+        queue_msg("OK zero", NULL);
+        break;
+    case '?':
+        {
+            char num[8];
+            char *e = put_int(num, CTRL_LINK_MAX_SEGMENTS);
+            *e = '\0';
+            queue_msg("INFO,beatrix fw=" CTRL_LINK_FW_VERSION " segs_max=", num);
+        }
+        break;
+    case 'Q': case 'q':
+        if (!arg1) break;
+        switch (arg1[0] | 0x20) {
+        case 'c':
+            routine_stop(1);
+            s_nsegs = 0;
+            queue_msg("OK rutina borrada", NULL);
+            break;
+        case 'a':
+            if (arg2 && s_nsegs < CTRL_LINK_MAX_SEGMENTS) {
+                char *c2 = strchr(arg2, ',');
+                char *c3 = c2 ? strchr(c2 + 1, ',') : NULL;
+                if (c2 && c3) {
+                    s_segs[s_nsegs].v = clamp1(strtof(arg2, NULL));
+                    s_segs[s_nsegs].w = clamp1(strtof(c2 + 1, NULL));
+                    s_segs[s_nsegs].ms = (uint32_t)strtoul(c3 + 1, NULL, 10);
+                    s_nsegs++;
+                }
+            } else if (s_nsegs >= CTRL_LINK_MAX_SEGMENTS) {
+                queue_msg("ERR rutina llena", NULL);
+            }
+            break;
+        case 'r':
+            if (s_nsegs) {
+                s_r_loops = (uint16_t)(arg2 ? atoi(arg2) : 1);
+                if (s_r_loops == 0) s_r_loops = 1;
+                s_r_idx = 0;
+                s_r_t = 0;
+                s_r_run = 1;
+                queue_msg("QS,0", NULL);
+            } else {
+                queue_msg("ERR rutina vacia", NULL);
+            }
+            break;
+        case 'x':
+            routine_stop(1);
+            break;
+        default:
+            break;
+        }
         ctrl.rx_count++;
         break;
     default:
@@ -105,11 +335,12 @@ void CtrlLink_Poll(void)
             s_line_len = 0; /* línea demasiado larga: descartar */
         }
     }
+    flush_queue();
 }
 
 uint8_t CtrlLink_Send(float r, float y, float u)
 {
-    if (s_huart->gState != HAL_UART_STATE_READY) return 0; /* sigue mandando la anterior */
+    if (!uart_ready() || s_msgq_count) return 0;  /* ocupado o hay mensajes pendientes */
     char *p = s_tx;
     p = put_int(p, (int32_t)HAL_GetTick());
     *p++ = ',';
@@ -119,15 +350,27 @@ uint8_t CtrlLink_Send(float r, float y, float u)
     return HAL_UART_Transmit_IT(s_huart, (uint8_t *)s_tx, (uint16_t)(p - s_tx)) == HAL_OK;
 }
 
+uint8_t CtrlLink_SendTelemetry(int32_t enc_l, int32_t enc_r, float yaw_deg,
+                               float d1, float d2, float d3, float d4)
+{
+    if (!uart_ready() || s_msgq_count) return 0;
+    char *p = s_tx;
+    memcpy(p, "TEL,", 4); p += 4;
+    p = put_int(p, (int32_t)HAL_GetTick()); *p++ = ',';
+    p = put_int(p, enc_l); *p++ = ',';
+    p = put_int(p, enc_r); *p++ = ',';
+    p = put_float1(p, yaw_deg); *p++ = ',';
+    p = put_float1(p, d1); *p++ = ',';
+    p = put_float1(p, d2); *p++ = ',';
+    p = put_float1(p, d3); *p++ = ',';
+    p = put_float1(p, d4); *p++ = '\n';
+    return HAL_UART_Transmit_IT(s_huart, (uint8_t *)s_tx, (uint16_t)(p - s_tx)) == HAL_OK;
+}
+
 void CtrlLink_Print(const char *msg)
 {
-    uint32_t t0 = HAL_GetTick();
-    while (s_huart->gState != HAL_UART_STATE_READY && HAL_GetTick() - t0 < 50) {}
-    size_t n = strlen(msg);
-    if (n > sizeof(s_tx) - 2) n = sizeof(s_tx) - 2;
-    memcpy(s_tx, msg, n);
-    s_tx[n++] = '\n';
-    HAL_UART_Transmit_IT(s_huart, (uint8_t *)s_tx, (uint16_t)n);
+    queue_msg(msg, NULL);
+    flush_queue();
 }
 
 float CtrlLink_ManualV(void)
@@ -139,6 +382,31 @@ float CtrlLink_ManualW(void)
 {
     return (HAL_GetTick() - ctrl.last_drive_ms > CTRL_LINK_DRIVE_TIMEOUT_MS) ? 0.f : ctrl.w;
 }
+
+uint8_t CtrlLink_RoutineUpdate(uint32_t dt_ms, float *v, float *w)
+{
+    if (!s_r_run || !s_nsegs) return 0;
+    s_r_t += dt_ms;
+    while (s_r_t >= s_segs[s_r_idx].ms) {
+        s_r_t -= s_segs[s_r_idx].ms;
+        s_r_idx++;
+        if (s_r_idx >= s_nsegs) {
+            s_r_idx = 0;
+            if (--s_r_loops == 0) {
+                routine_stop(1);
+                *v = 0.f; *w = 0.f;
+                return 1;   /* este periodo todavía manda v = w = 0 */
+            }
+        }
+        queue_msg_int("QS,", s_r_idx);
+    }
+    *v = s_segs[s_r_idx].v;
+    *w = s_segs[s_r_idx].w;
+    return 1;
+}
+
+uint8_t CtrlLink_RoutineRunning(void) { return s_r_run; }
+uint16_t CtrlLink_RoutineLength(void) { return s_nsegs; }
 
 /* ------------------------------------------------------------ callbacks */
 void CtrlLink_OnRxCplt(UART_HandleTypeDef *huart)

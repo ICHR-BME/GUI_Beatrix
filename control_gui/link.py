@@ -13,7 +13,7 @@ from dataclasses import dataclass
 import serial
 from serial.tools import list_ports
 
-from .protocol import Sample, parse_line
+from .protocol import Sample, Telemetry, parse_event, parse_line, parse_telemetry
 from .sim import DemoPlant
 
 DEMO_PORT = "DEMO"
@@ -59,6 +59,7 @@ class LinkStats:
         self.rx_lines = 0
         self.samples = 0
         self.bad = 0
+        self.telemetry = 0
         self.last_rx = 0.0
 
 
@@ -70,6 +71,8 @@ class BaseLink:
         self._tx: queue.Queue[str] = queue.Queue()
         self._samples: queue.Queue[tuple[float, Sample]] = queue.Queue()
         self._log: queue.Queue[tuple[str, str]] = queue.Queue()  # (tipo, texto)
+        self._tel: queue.Queue[tuple[float, Telemetry]] = queue.Queue()
+        self._events: queue.Queue[tuple] = queue.Queue()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self.connected = False
@@ -88,6 +91,20 @@ class BaseLink:
 
     def send(self, text: str) -> None:
         self._tx.put(text)
+
+    def drain_extra(self) -> tuple[list[tuple[float, Telemetry]], list[tuple]]:
+        tel, ev = [], []
+        try:
+            while True:
+                tel.append(self._tel.get_nowait())
+        except queue.Empty:
+            pass
+        try:
+            while True:
+                ev.append(self._events.get_nowait())
+        except queue.Empty:
+            pass
+        return tel, ev
 
     def drain(self) -> tuple[list[tuple[float, Sample]], list[tuple[str, str]]]:
         s, l = [], []
@@ -111,6 +128,16 @@ class BaseLink:
     def _handle_line(self, line: str, now: float) -> None:
         self.stats.rx_lines += 1
         self.stats.last_rx = now
+        tel = parse_telemetry(line)
+        if tel is not None:
+            self.stats.telemetry += 1
+            self._tel.put((now, tel))
+            return
+        ev = parse_event(line)
+        if ev is not None:
+            self._events.put(ev)
+            self._log.put(("rx", line.rstrip()))
+            return
         smp = parse_line(line, self.mcu_time_unit)
         if smp is None:
             if line.strip():
@@ -191,7 +218,7 @@ class DemoLink(BaseLink):
     def _loop(self) -> None:
         plant = DemoPlant()
         self.connected = True
-        self._log.put(("sys", "Modo demo: STM32 simulada (planta de 1er orden + PI)"))
+        self._log.put(("sys", "Modo demo: STM32 simulada (planta de 1er orden + PI y robot en una pista de 4 x 3 m)"))
         dt = 1.0 / self.RATE_HZ
         t0 = time.perf_counter()
         k = 0
@@ -202,13 +229,18 @@ class DemoLink(BaseLink):
                     self._log.put(("tx", msg.rstrip()))
                     reply = plant.command(msg)
                     if reply:
-                        self._log.put(("rx", reply))
+                        self._handle_line(reply, time.perf_counter())
             except queue.Empty:
                 pass
             r, y, u = plant.step(dt)
             k += 1
+            now = time.perf_counter()
             line = f"{k * dt:.3f},{r:.4f},{y:.4f},{u:.4f}"
-            self._handle_line(line, time.perf_counter())
+            self._handle_line(line, now)
+            if k % 10 == 0:  # telemetría a 20 Hz
+                self._handle_line(plant.telemetry_line(), now)
+            for ev in plant.pop_events():
+                self._handle_line(ev, now)
             sleep = t0 + k * dt - time.perf_counter()
             if sleep > 0:
                 time.sleep(sleep)

@@ -106,4 +106,50 @@ QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
 QScrollBar:horizontal {{ background: transparent; height: 8px; }}
 QScrollBar::handle:horizontal {{ background: {BORDER}; border-radius: 4px; }}
 QSplitter::handle {{ background: {BORDER_SOFT}; }}
+
+/* Tabs */
+QTabWidget::pane {{ border: none; top: -1px; }}
+QTabBar {{ qproperty-drawBase: 0; }}
+QTabBar::tab {{ background: transparent; color: {TEXT_2}; padding: 8px 14px; margin-right: 2px;
+               border: none; border-bottom: 2px solid transparent; font-weight: 500; }}
+QTabBar::tab:hover {{ color: {TEXT}; background: {HOVER}; border-radius: 6px; }}
+QTabBar::tab:selected {{ color: {TEXT}; border-bottom: 2px solid {ACCENT}; }}
+
+/* Tablas y listas */
+QTableWidget, QListWidget, QTreeWidget {{ background: {BG_SURFACE}; border: 1px solid {BORDER_SOFT};
+    border-radius: 8px; gridline-color: {BORDER_SOFT}; alternate-background-color: #242424;
+    selection-background-color: rgba(203,203,203,0.16); selection-color: {TEXT}; outline: none; }}
+QListWidget::item {{ padding: 8px 10px; border-bottom: 1px solid {BORDER_SOFT}; }}
+QListWidget::item:selected {{ background: rgba(203,203,203,0.14); }}
+QHeaderView::section {{ background: {BG_BASE}; color: {TEXT_MUTED}; border: none;
+    border-bottom: 1px solid {BORDER_SOFT}; padding: 6px 8px; font-size: 11px; font-weight: 600; }}
+QTableCornerButton::section {{ background: {BG_BASE}; border: none; }}
+QTableWidget QLineEdit, QTableWidget QComboBox, QTableWidget QDoubleSpinBox {{ border-radius: 4px; padding: 2px 6px; }}
+
+QProgressBar {{ background: {BG_BASE}; border: 1px solid {BORDER_SOFT}; border-radius: 5px;
+    height: 10px; text-align: center; color: transparent; }}
+QProgressBar::chunk {{ background: {ACCENT}; border-radius: 4px; }}
+
+QPushButton#rec {{ background: rgba(248,113,113,0.12); color: {ERR}; border-color: rgba(248,113,113,0.40);
+    font-weight: 600; }}
+QPushButton#rec:hover {{ background: rgba(248,113,113,0.20); }}
+QPushButton#rec:checked {{ background: {ERR}; color: #141414; border-color: {ERR}; }}
+QPushButton#play {{ background: rgba(74,222,128,0.10); color: {OK}; border-color: rgba(74,222,128,0.35); font-weight: 600; }}
+QPushButton#play:hover {{ background: rgba(74,222,128,0.18); }}
+QPushButton#seg3 {{ border-radius: 0; padding: 6px 8px; border-left: none; }}
+
+QLabel#recPill {{ background: rgba(248,113,113,0.14); color: {ERR}; border: 1px solid rgba(248,113,113,0.4);
+    border-radius: 11px; padding: 0 10px; min-height: 22px; max-height: 22px; font-weight: 600; font-size: 12px; }}
+QLabel#playPill {{ background: rgba(74,222,128,0.12); color: {OK}; border: 1px solid rgba(74,222,128,0.35);
+    border-radius: 11px; padding: 0 10px; min-height: 22px; max-height: 22px; font-weight: 600; font-size: 12px; }}
+QLabel#chip {{ background: {BG_BASE}; border: 1px solid {BORDER_SOFT}; border-radius: 6px; padding: 3px 6px;
+    font-size: 11px; color: {TEXT_2}; }}
+QLabel#h2 {{ font-size: 15px; font-weight: 600; }}
+QLabel#big {{ font-size: 40px; font-weight: 700; }}
+
+QDialog, QMessageBox, QInputDialog {{ background: {BG_SURFACE}; }}
+QTextBrowser {{ background: {BG_BASE}; border: none; padding: 8px 18px; }}
+QMenu {{ background: {BG_ELEVATED}; border: 1px solid {BORDER}; padding: 4px; }}
+QMenu::item {{ padding: 6px 18px; border-radius: 5px; }}
+QMenu::item:selected {{ background: {ACTIVE}; }}
 """

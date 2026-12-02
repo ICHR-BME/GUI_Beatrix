@@ -1,6 +1,8 @@
 # GUI Beatrix
 
-GUI de escritorio para ver y operar un lazo de control en una **STM32 F446RE** a través de un módulo **Bluetooth (HC-05 / HC-06)**. Grafica en vivo la **referencia r**, la **salida y** y la **entrada de control u**, mide la respuesta al escalón y trae un **modo manual** con teclado o cruceta para mover el robot.
+GUI de escritorio para **Beatrix**, un robot diferencial con **STM32 F446RE** que se comunica por **Bluetooth (HC-05 / HC-06)**. Grafica el lazo de control (r, y, u), maneja el robot a mano, graba y repite rutinas, muestra el robot y sus 4 ultrasónicos en un mapa, activa la evasión de obstáculos y valida el mapa de pines de la Nucleo.
+
+**📖 [Manual de usuario](control_gui/manual/MANUAL.md)**: también se abre dentro del programa con **F1**.
 
 Usa el tema oscuro *Neutral Graphite* de ORION Edu Platform. Licencia MIT.
 
@@ -8,90 +10,73 @@ Usa el tema oscuro *Neutral Graphite* de ORION Edu Platform. Licencia MIT.
 
 ## Inicio rápido (Windows)
 
-**Opción A: sin instalar nada.** Descarga `Beatrix-Control-Link.exe` de [Releases](../../releases) o de la pestaña **Actions** (último build → *Artifacts*) y ábrelo.
+**Opción A: sin instalar nada.** Descarga `Beatrix-Control-Link.exe` de [Releases](../../releases) o de la pestaña **Actions** (último build → *Artifacts*).
 
-**Opción B: desde el código.** Instala Python 3.10+ (marca *Add to PATH*), clona el repo y haz **doble clic en `run.bat`**. La primera vez crea un entorno virtual e instala las dependencias.
+**Opción B: desde el código.** Instala Python 3.10+ (marca *Add to PATH*), clona el repo y haz **doble clic en `run.bat`**:
 
 ```bat
 git clone https://github.com/ICHR-BME/GUI_Beatrix.git
 cd GUI_Beatrix
-run.bat            :: o: run.bat --demo  (STM32 simulada, sin hardware)
+run.bat            :: o: run.bat --demo  (STM32 y robot simulados)
 ```
 
 En Linux o macOS se usa `./run.sh`.
 
-### Conectar el HC-05
-
-1. Alimenta el módulo y emparéjalo en *Configuración → Bluetooth* de Windows (PIN `1234` o `0000`).
-2. Abre la app. Los puertos Bluetooth aparecen marcados con `[BT]`, y el más probable queda seleccionado.
-3. Elige el baud rate (el de fábrica del HC-05 es **9600**) y pulsa **Conectar**. El LED del módulo cambia a parpadeo lento.
-
-> Windows crea **dos COM por cada módulo** (entrante y saliente). La app intenta escoger el saliente; si se queda en *Conectado · sin datos*, prueba el otro.
-
 ## Qué hace
 
-| Panel | Función |
+| | |
 |---|---|
-| **Conexión** | Detecta los puertos automáticamente (Bluetooth, ST-Link USB y modo Demo). Recuerda el último puerto y baud rate. |
-| **Modo automático** | Envía la referencia (Enter o *Enviar*). Atajos para `r = 0`, *Invertir* y *Paro*. |
-| **Modo manual** | Cruceta en pantalla o **W A S D / flechas**, con slider de velocidad. **Espacio / Esc = paro** en cualquier modo. |
-| **En vivo** | Valores actuales de r, y, u y e = r − y. |
-| **Último escalón** | Sobreimpulso Mp, tiempo de subida (10–90 %), tiempo de asentamiento (2 %) y error en estado estacionario, calculados sobre el último cambio de referencia. |
-| **Gráficas** | r/y (y el error, opcional) arriba y u abajo, con ventana deslizante configurable, pausa con zoom, auto-escala y exportación a CSV. |
-| **Consola** | Muestra las líneas que no son datos (mensajes de depuración de la STM32) y permite enviar comandos a mano. |
+| **Conexión** | Detecta los puertos Bluetooth (`[BT]`), ST-Link (`[USB]`) y el modo **Demo**. Recuerda el último puerto, se reconecta solo si se cae el Bluetooth y pide la versión del firmware (`?`). |
+| **Modos** | **Auto** (manda la referencia r), **Manual** (W A S D / flechas / cruceta, con slider de velocidad y watchdog) y **Evasión** (la STM32 evade sola; se ajustan `d_stop`/`d_slow`). **Espacio / Esc = paro** siempre. |
+| **Rutinas** | **● REC** graba lo que manejas en manual como segmentos (v, w, duración) y la ruta medida. Las rutinas se editan en una tabla, tienen vista previa del recorrido, opciones de velocidad, repeticiones, **espejo** y **de regreso**, y se reproducen **desde la PC** o **dentro de la STM32** (sin depender del Bluetooth). Se exportan a `.json` o a un `.h` de C. |
+| **Robot** | Mapa con odometría (encoders + IMU), contorno real del robot (sacado del STEP), haces de los 4 HC-SR04 coloreados por distancia, rastro y la ruta de la rutina seleccionada. |
+| **Pines** | Tabla de qué sensor va a qué pin. Valida contra las funciones alternas del F446RE (pines repetidos, SCL/SDA invertidos, encoders que no caen en CH1/CH2 de un mismo timer, TX/RX de distinto USART, pines reservados) y genera **`beatrix_pins.h`** con la lista para CubeMX. Los pines GPIO se pueden reasignar **en caliente** (`P,…`). |
+| **Parámetros** | Tabla de parámetros del firmware (`K,nombre,valor`: kp, ki, d_stop…), medidas del robot y opciones (logs en CSV, cuenta regresiva…). |
+| **Respuesta** | r, y, e y u en vivo; Mp, tr, ts (2 %) y e_ss del último escalón; exporta CSV y PNG. |
+
+Los datos se guardan en `Documentos\Beatrix\` (rutinas en JSON, logs en CSV, pines y configuración).
 
 ## Protocolo
 
 Texto ASCII, una línea por mensaje, terminada en `\n` (se acepta `\r\n`).
 
-**STM32 → PC** (cualquiera de estos formatos):
+**STM32 → PC**
 
-```
-t_ms,r,y,u        1234,1.0000,0.8732,2.1500   ← recomendado (el tiempo lo da el MCU)
-r,y,u             1.0,0.8732,2.15             ← el tiempo lo pone la PC
-r=1 y=0.87 u=2.1  pares clave=valor o clave:valor, en cualquier orden
-```
+| Línea | Significado |
+|---|---|
+| `t_ms,r,y,u` | Muestra del lazo (también `r,y,u` o `r=… y=… u=…` con al menos dos variables). Usa `nan` para lo que no aplique. |
+| `TEL,t_ms,encL,encR,yaw,d1,d2,d3,d4` | Telemetría: cuentas de los encoders, yaw del IMU en grados y los 4 ultrasónicos en cm (`nan` = sin dato). |
+| `QS,i` / `QE` | La rutina guardada en la STM32 empezó el segmento *i* / terminó. |
+| `INFO,…` `OK …` `ERR …` | Respuestas a comandos. Cualquier otra línea se muestra en la consola. |
 
-- Los separadores pueden ser `,` `;`, espacio o tabulador.
-- Usa `nan` para un valor que no aplica (por ejemplo r en modo manual).
-- Con 4 columnas y el tiempo en modo *Auto*, un `t` sin punto decimal se toma como **ms** (`HAL_GetTick()`) y uno con punto como **s**. Se puede forzar en el selector *Tiempo*.
-- Cualquier otra línea (`"STM32 lista"`, `"OK"`, etc.) va a la consola y no afecta las gráficas.
-
-**PC → STM32**:
+**PC → STM32**
 
 | Comando | Significado |
 |---|---|
-| `R,<valor>` | Nueva referencia |
-| `M,0` / `M,1` | Modo automático / manual (se envía al conectar y al cambiar de modo) |
-| `D,<v>,<w>` | Manual: avance `v` y giro `w`, ambos en [-1, 1]. Se reenvía cada 200 ms mientras haya movimiento |
-| `S` | Paro: u = 0 |
+| `R,<valor>` | Referencia |
+| `M,0` / `M,1` / `M,2` | Modo automático / manual / evasión |
+| `D,<v>,<w>` | Manual: avance y giro en [-1, 1]. Se reenvía cada 200 ms mientras hay movimiento. |
+| `S` | Paro (también aborta la rutina) |
+| `K,<nombre>,<valor>` | Parámetro (`CtrlLink_Param()` en el firmware) |
+| `P,<señal>,<pin>` | Reasignar un GPIO, ej. `P,US1_TRIG,PB3` (`CtrlLink_GetPin()`) |
+| `Q,C` · `Q,A,<v>,<w>,<ms>` · `Q,R,<veces>` · `Q,X` | Borrar / agregar segmento / ejecutar / abortar la rutina guardada en la STM32 (máx. 128 segmentos) |
+| `Z` | Encoders y odometría a cero |
+| `?` | Pide `INFO` |
 
 ## Firmware (STM32CubeIDE)
 
-En [`firmware/stm32/`](firmware/stm32) están los archivos:
+En [`firmware/stm32/`](firmware/stm32):
 
-- `ctrl_link.h` / `ctrl_link.c`: módulo listo para copiar en `Core/Inc` y `Core/Src`. La recepción es por interrupción, el envío no bloquea, y no necesita `printf` con floats.
-- `main_example.c`: muestra dónde poner cada bloque en tu `main.c`, con un PI de ejemplo que hay que sustituir por tu planta y controlador.
+- **`ctrl_link.h` / `ctrl_link.c`**: módulo para copiar en `Core/Inc` y `Core/Src`. Recibe por interrupción, envía sin bloquear (los mensajes cortos esperan en cola), no necesita `printf` con floats, y trae parámetros, pines en caliente, rutina a bordo y telemetría.
+- **`main_example.c`**: dónde va cada bloque en tu `main.c`: lazo a 100 Hz, modos, rutina, evasión reactiva de ejemplo, mezcla diferencial y telemetría.
+- **`beatrix_pins.h`**: `#define` de cada pin, generado desde la pestaña **Pines**.
+- **[`PINOUT.md`](firmware/stm32/PINOUT.md)**: mapa de pines actual y cómo configurar cada periférico en CubeMX.
 
-Uso mínimo:
-
-```c
-CtrlLink_Init(&huart6, 1.0f);              // después de MX_USART6_UART_Init()
-while (1) {
-    CtrlLink_Poll();                        // procesa R / M / D / S
-    if (tick_flag) {                        // tu periodo de muestreo
-        tick_flag = 0;
-        /* control: usa ctrl.ref, ctrl.manual, CtrlLink_ManualV(), ctrl.stop */
-        CtrlLink_Send(ctrl.manual ? NAN : ctrl.ref, y, u);
-    }
-}
-```
-
-`CtrlLink_ManualV()` / `ManualW()` regresan 0 si pasan más de 500 ms sin comando `D` (watchdog): si se cae el Bluetooth, el robot se detiene.
+`CtrlLink_ManualV()` / `ManualW()` regresan 0 si pasan 500 ms sin comando `D` (watchdog): si se cae el Bluetooth, el robot se detiene.
 
 ### Conexión HC-05 ↔ Nucleo F446RE (USART6)
 
-En Beatrix, PA9 (D8) ya lo usa el encoder derecho, así que el Bluetooth va en USART6. El mapa completo de pines está en [`firmware/stm32/PINOUT.md`](firmware/stm32/PINOUT.md).
+En Beatrix, PA9 (D8) ya lo usa el encoder derecho, así que el Bluetooth va en USART6.
 
 | HC-05 | Nucleo |
 |---|---|
@@ -104,35 +89,22 @@ En CubeMX: USART6 *Asynchronous*, 8N1, mismo baud que en la GUI, y **NVIC → US
 
 ### Ancho de banda
 
-A **9600 baud** cada línea `t,r,y,u` (unos 30 bytes) tarda unos 31 ms en enviarse, así que el máximo real es de **~25–30 muestras/s**. Hay dos formas de manejarlo:
-
-- Controla a tu frecuencia de muestreo, pero envía 1 de cada N muestras (`SEND_EVERY` en el ejemplo). `CtrlLink_Send` descarta la muestra si el UART sigue ocupado, así que nunca frena el lazo.
-- O sube el HC-05 a 115200 en modo AT (botón presionado al encender, 38400 baud): `AT+UART=115200,0,0`. Después cambia también el baud del UART en CubeMX y en la GUI.
-
-Para depurar sin Bluetooth, el mismo módulo funciona con `huart2` (cable USB del Nucleo, puerto `[USB]` en la GUI).
-
-## Problemas comunes
-
-| Síntoma | Causa probable |
-|---|---|
-| "Access denied" / "PermissionError" | Otro programa tiene abierto el COM (monitor serial de CubeIDE, Arduino, PuTTY). Ciérralo. |
-| Conecta pero *sin datos* | El otro COM del módulo, baud rate distinto, TX/RX cruzados mal o la STM32 no está enviando. Abre la *Consola*. |
-| Valores raros / basura en consola | Baud rate distinto entre el HC-05, la STM32 y la GUI. |
-| Tarda en conectar | Es normal con Bluetooth en Windows (2–5 s). |
-| El robot sigue moviéndose al perder la conexión | Usa `CtrlLink_ManualV()` (con watchdog) en lugar de `ctrl.v`. |
+A **9600 baud** caben unos 960 bytes/s. Una línea `TEL` mide ~45 bytes y una `t,r,y,u` ~30, así que el ejemplo manda cada una a **10 Hz**. `CtrlLink_Send*` descarta la muestra si el UART sigue ocupado, así que nunca frena el lazo. Para gráficas más finas, sube el HC-05 a 115200 en modo AT (botón presionado al encender, 38400 baud): `AT+UART=115200,0,0`, y cambia también el baud del UART en CubeMX y en la GUI.
 
 ## Desarrollo
 
 ```
 control_gui/
-  app.py        ventana, gráficas, modos
-  link.py       hilo de puerto serie + detección de puertos Bluetooth + modo demo
-  protocol.py   parseo de líneas y construcción de comandos
-  analysis.py   buffer circular y métricas del escalón
-  sim.py        planta simulada (modo demo)
-  theme.py      tokens del tema oscuro de ORION
-firmware/stm32/ módulo C para la STM32
-tests/          pytest (incluye prueba del puerto serie con un pty virtual)
+  app.py          ventana principal, modos, grabación y reproducción
+  ui_robot.py     pestaña Robot (mapa, sensores)        robot.py     geometría del STEP y odometría
+  ui_routines.py  pestaña Rutinas                       routines.py  grabar, compactar, opciones, JSON, C
+  ui_pins.py      pestaña Pines                         pins.py      funciones alternas del F446RE, validación, .h
+  ui_params.py    pestaña Parámetros                    storage.py   carpetas, config, logs CSV
+  link.py         hilo del puerto serie + detección BT  protocol.py  parseo de líneas y comandos
+  sim.py          STM32 + robot simulados (modo Demo)   analysis.py  buffer y métricas del escalón
+  manual/         MANUAL.md + capturas
+firmware/stm32/   módulo C, ejemplo, pines
+tests/            pytest (protocolo, rutinas, pines, odometría, simulador, puerto serie con pty)
 ```
 
 ```bash
@@ -141,4 +113,4 @@ pytest -q
 python main.py --demo
 ```
 
-Para generar el `.exe` local se usa `build_exe.bat`. En cada push a `main` GitHub Actions lo compila, y al crear un tag `v*` lo publica en Releases.
+Para generar el `.exe` local se usa `build_exe.bat`. En cada push a `main`, GitHub Actions corre las pruebas y compila el `.exe`; al crear un tag `v*` lo publica en Releases.

@@ -8,11 +8,30 @@ Separadores aceptados: coma, punto y coma, espacio o tabulador.
 Cualquier línea que no se pueda interpretar se muestra en la consola (sirve para
 mandar mensajes de depuración desde la STM32 sin romper las gráficas).
 
+Telemetría del robot (opcional, STM32 -> PC):
+    TEL,t_ms,encL,encR,yaw_deg,d1,d2,d3,d4
+        encL/encR: cuentas acumuladas de los encoders
+        yaw_deg:   orientación del IMU en grados (nan si no hay IMU)
+        d1..d4:    distancias de los 4 ultrasónicos en cm (nan si no hay)
+    Se aceptan menos columnas; las que falten cuentan como nan.
+Eventos (STM32 -> PC):
+    QS,<i>     la rutina guardada en la STM32 empezó el segmento i
+    QE         la rutina guardada en la STM32 terminó
+    INFO,...   respuesta a "?" (nombre, versión del firmware, etc.)
+
 PC -> STM32 (una orden por línea, terminada en '\\n'):
     R,<valor>        nueva referencia (modo automático)
-    M,<0|1>          modo: 0 = automático (lazo cerrado), 1 = manual
+    M,<0|1|2>        modo: 0 = automático (lazo cerrado), 1 = manual, 2 = evasión
     D,<v>,<w>        manual: avance v y giro w, ambos en [-1, 1]
-    S                paro inmediato (u = 0)
+    S                paro inmediato (u = 0, aborta rutinas)
+    K,<nombre>,<v>   cambia un parámetro (kp, ki, d_stop, ...)
+    P,<señal>,<pin>  reasigna el pin de una señal GPIO (ej. P,US1_TRIG,PB3)
+    Q,C              borra la rutina guardada en la STM32
+    Q,A,<v>,<w>,<ms> agrega un segmento a esa rutina
+    Q,R,<veces>      la ejecuta (la STM32 la corre sola, sin Bluetooth)
+    Q,X              la aborta
+    Z                pone en cero encoders / odometría
+    ?                pide INFO
 """
 from __future__ import annotations
 
@@ -58,6 +77,9 @@ def parse_line(line: str, mcu_time_unit: str = "auto") -> Sample | None:
     s = line.strip().lstrip("$>#").strip()
     if not s:
         return None
+    head = s[:4].upper()
+    if head.startswith(("OK", "ERR", "INFO")):
+        return None  # respuestas a comandos, no datos
 
     kv = _KV_RE.findall(s)
     if kv:
@@ -67,8 +89,8 @@ def parse_line(line: str, mcu_time_unit: str = "auto") -> Sample | None:
             fv = _to_float(v)
             if key and fv is not None:
                 vals[key] = fv
-        if not any(k in vals for k in ("r", "y", "u")):
-            return None
+        if sum(k in vals for k in ("r", "y", "u")) < 2:
+            return None  # una sola variable suele ser un mensaje ("ref=2"), no una muestra
         t = vals.get("t")
         if "t_ms" in vals:
             t = vals["t_ms"] / 1000.0
@@ -100,8 +122,11 @@ def cmd_reference(value: float) -> str:
     return f"R,{_fmt(value)}\n"
 
 
-def cmd_mode(manual: bool) -> str:
-    return f"M,{1 if manual else 0}\n"
+MODE_AUTO, MODE_MANUAL, MODE_AVOID = 0, 1, 2
+
+
+def cmd_mode(mode: int | bool) -> str:
+    return f"M,{int(mode)}\n"
 
 
 def cmd_drive(v: float, w: float) -> str:
@@ -112,3 +137,79 @@ def cmd_drive(v: float, w: float) -> str:
 
 def cmd_stop() -> str:
     return "S\n"
+
+
+def cmd_param(name: str, value: float) -> str:
+    return f"K,{name},{_fmt(value)}\n"
+
+
+def cmd_pin(signal: str, pin: str) -> str:
+    return f"P,{signal},{pin}\n"
+
+
+def cmd_routine_clear() -> str:
+    return "Q,C\n"
+
+
+def cmd_routine_add(v: float, w: float, ms: int) -> str:
+    v = max(-1.0, min(1.0, v))
+    w = max(-1.0, min(1.0, w))
+    return f"Q,A,{_fmt(v)},{_fmt(w)},{int(round(ms))}\n"
+
+
+def cmd_routine_run(loops: int = 1) -> str:
+    return f"Q,R,{int(loops)}\n"
+
+
+def cmd_routine_abort() -> str:
+    return "Q,X\n"
+
+
+def cmd_zero() -> str:
+    return "Z\n"
+
+
+def cmd_info() -> str:
+    return "?\n"
+
+
+# ------------------------------------------------------------ telemetría
+@dataclass
+class Telemetry:
+    t: float | None          # s (del MCU)
+    enc_l: float
+    enc_r: float
+    yaw_deg: float
+    dist: tuple[float, float, float, float]  # cm
+
+
+def parse_telemetry(line: str) -> Telemetry | None:
+    s = line.strip()
+    if not s[:3].upper() == "TEL":
+        return None
+    toks = [x for x in _SPLIT_RE.split(s)[1:] if x]
+    vals = []
+    for tok in toks[:8]:
+        v = _to_float(tok)
+        vals.append(float("nan") if v is None else v)
+    if not vals:
+        return None
+    vals += [float("nan")] * (8 - len(vals))
+    t = vals[0] / 1000.0 if math.isfinite(vals[0]) else None
+    return Telemetry(t, vals[1], vals[2], vals[3], (vals[4], vals[5], vals[6], vals[7]))
+
+
+def parse_event(line: str) -> tuple | None:
+    """Eventos de la STM32: ('qstep', i), ('qend',), ('info', texto)."""
+    s = line.strip()
+    up = s.upper()
+    if up.startswith("QS,"):
+        try:
+            return ("qstep", int(float(s[3:].split(",")[0])))
+        except ValueError:
+            return None
+    if up == "QE" or up.startswith("QE,"):
+        return ("qend",)
+    if up.startswith("INFO"):
+        return ("info", s[5:].strip() if len(s) > 5 else "")
+    return None

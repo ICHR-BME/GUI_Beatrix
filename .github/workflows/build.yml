@@ -33,6 +33,7 @@ jobs:
           --icon assets/icon.ico
           --add-data "control_gui/check.svg;control_gui"
           --add-data "control_gui/icon.png;control_gui"
+          --add-data "control_gui/manual;control_gui/manual"
           main.py
       - uses: actions/upload-artifact@v4
         with:

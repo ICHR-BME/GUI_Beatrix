@@ -102,3 +102,101 @@ def test_serial_link_over_pty():
     assert samples[-1][1].t == 0.49
     assert any(k == "rx" and "booting" in t for k, t in logs)
     assert b"R,2\n" in got[0]
+
+
+# ------------------------------------------------------------ v2
+from control_gui import pins as PN  # noqa: E402
+from control_gui import routines as R  # noqa: E402
+from control_gui.protocol import parse_event, parse_telemetry  # noqa: E402
+from control_gui.robot import Odometry, RobotGeometry  # noqa: E402
+from control_gui.sim import DemoPlant  # noqa: E402
+
+
+def test_replies_are_not_samples():
+    assert parse_line("OK ref=2") is None
+    assert parse_line("ref=2") is None          # una sola variable = mensaje
+    assert parse_line("INFO,beatrix fw=2") is None
+
+
+def test_telemetry_and_events():
+    t = parse_telemetry("TEL,1500,10,-20,nan,30.5,400")
+    assert t.t == 1.5 and t.enc_r == -20 and math.isnan(t.yaw_deg)
+    assert t.dist[1] == 400 and math.isnan(t.dist[3])
+    assert parse_telemetry("1,2,3") is None
+    assert parse_event("QS,3") == ("qstep", 3)
+    assert parse_event("QE") == ("qend",)
+
+
+def test_compress_merges_and_trims():
+    s = [(0, 0, 0), (0.1, 0.5, 0), (0.2, 0.5, 0), (0.3, 0.5, 0.3), (0.32, 0.5, 0), (0.5, 0, 0.5), (1.0, 0, 0), (1.1, 0, 0)]
+    segs = R.compress(s)
+    assert [(x.v, x.w) for x in segs] == [(0.5, 0), (0, 0.5)]
+    assert abs(segs[0].dt - 0.4) < 1e-9 and abs(segs[1].dt - 0.5) < 1e-9
+
+
+def test_routine_roundtrip_and_options(tmp_path):
+    r = R.Routine("Pista 1", [R.Segment(0.5, 0, 1.0), R.Segment(0, 0.5, 0.5)], path=[[0, 0, 0, 0]])
+    path = R.save(r, str(tmp_path))
+    r2 = R.load(path)
+    assert r2.name == "Pista 1" and len(r2.segments) == 2 and r2.path
+    rev, _ = R.apply_options(r2.segments, R.PlayOptions(reverse=True))
+    assert (rev[0].v, rev[0].w) == (0, -0.5) and rev[1].v == -0.5
+    fast, clipped = R.apply_options(r2.segments, R.PlayOptions(speed=2.0, loops=2))
+    assert len(fast) == 4 and fast[0].v == 1.0 and fast[0].dt == 0.5 and not clipped
+    _, clipped = R.apply_options(r2.segments, R.PlayOptions(speed=3.0))
+    assert clipped
+    assert "routine_pista_1" in R.export_c(r2)
+
+
+def test_player_and_preview():
+    segs = [R.Segment(1, 0, 1.0), R.Segment(0, 1, 0.5)]
+    p = R.Player(segs)
+    assert p.at(0.5)[0] == 0 and p.at(1.2)[0] == 1 and p.at(1.6) is None
+    xs, ys = R.predict_path([R.Segment(1, 0, 2.0)], v_max=0.5, w_max=3)
+    assert abs(xs[-1] - 1.0) < 1e-6 and abs(ys[-1]) < 1e-9
+
+
+def test_pins_default_and_errors():
+    cfg = PN.PinConfig()
+    res = PN.validate(cfg)
+    assert res["ENC_R_A"].periph.startswith("TIM1") and res["ENC_L_B"].periph.startswith("TIM3")
+    assert res["BT_TX"].periph == "USART6" and res["IMU_SCL"].periph == "I2C1"
+    assert PN.summary(res)[0] == 0
+    cfg.get("IMU_SCL").pin, cfg.get("IMU_SDA").pin = "PB9", "PB8"   # invertidos
+    cfg.get("ENC_L_B").pin = "PA8"                                  # duplicado con ENC_R_A
+    cfg.get("BT_TX").pin = "PA9"                                    # USART1_TX, pero RX es USART6
+    res = PN.validate(cfg)
+    assert res["IMU_SCL"].level == "err" and "invertidos" in res["IMU_SCL"].msg
+    assert res["ENC_L_B"].level == "err" and res["ENC_R_A"].level == "err"
+    assert res["BT_TX"].level == "err"
+    assert PN.parse_pin("D10") == "PB6" and PN.parse_pin("d10 · PB6") == "PB6"
+    assert "#define US1_ECHO_PIN   GPIO_PIN_6" in PN.generate_header(PN.PinConfig())
+
+
+def test_odometry_straight_and_turn():
+    g = RobotGeometry(wheel_diameter=0.1, track=0.2, ticks_per_rev=1000)
+    o = Odometry(g)
+    o.update(0, 0, float("nan"), 0)
+    n = 1000 / (math.pi * 0.1)          # cuentas para 1 m
+    o.update(n, n, float("nan"), 1)
+    assert abs(o.x - 1) < 1e-6 and abs(o.y) < 1e-9
+    o.update(n - n * 0.1 * math.pi / 2, n + n * 0.1 * math.pi / 2, float("nan"), 2)   # giro 90° en sitio
+    assert abs(math.degrees(o.th) - 90) < 1e-6
+
+
+def test_sim_routine_and_avoid():
+    p = DemoPlant()
+    for cmd in ["M,1", "Q,C", "Q,A,0.5,0,500", "Q,A,0,0.5,500", "Q,R,1"]:
+        p.command(cmd)
+    evs = []
+    for _ in range(300):
+        p.step(0.005)
+        evs += p.pop_events()
+    assert evs[0] == "QS,0" and "QS,1" in evs and evs[-1] == "QE"
+    p = DemoPlant()
+    p.command("M,2")
+    x0 = p.px
+    for _ in range(2000):
+        p.step(0.005)
+    assert p.px > x0 + 0.5           # avanza en modo evasión
+    assert parse_telemetry(p.telemetry_line()) is not None
