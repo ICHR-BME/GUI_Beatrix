@@ -5,8 +5,10 @@
  * control_step(); aquí hay un PI de ejemplo para que veas el flujo.
  *
  * CubeMX (STM32F446RE):
- *   - USART1: Asynchronous, 9600 (o 115200 si reconfiguraste el HC-05), 8N1,
- *             NVIC "USART1 global interrupt" = Enabled.  PA9 TX, PA10 RX.
+ *   - USART6: Asynchronous, 9600 (o 115200 si reconfiguraste el HC-05), 8N1,
+ *             NVIC "USART6 global interrupt" = Enabled.  PC6 TX, PC7 (D9) RX.
+ *             (USART1 no se puede: PA9 = D8 lo usa el encoder derecho.)
+ *   Mapa completo de pines de Beatrix: PINOUT.md
  *   - TIM6 (u otro): interrupción al periodo de muestreo Ts (ej. 100 Hz).
  */
 
@@ -57,11 +59,11 @@ static void control_step(void)
 
 int main(void)
 {
-    /* ... HAL_Init(), SystemClock_Config(), MX_GPIO_Init(), MX_USART1_UART_Init(),
+    /* ... HAL_Init(), SystemClock_Config(), MX_GPIO_Init(), MX_USART6_UART_Init(),
            MX_TIM6_Init() generados por CubeMX ... */
 
     /* USER CODE BEGIN 2 */
-    CtrlLink_Init(&huart1, 1.0f);           /* referencia inicial = 1.0 */
+    CtrlLink_Init(&huart6, 1.0f);           /* referencia inicial = 1.0 */
     HAL_TIM_Base_Start_IT(&htim6);
     CtrlLink_Print("STM32 lista");          /* aparece en la consola de la GUI */
     /* USER CODE END 2 */

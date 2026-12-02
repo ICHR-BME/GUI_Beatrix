@@ -76,7 +76,7 @@ En [`firmware/stm32/`](firmware/stm32) están los archivos:
 Uso mínimo:
 
 ```c
-CtrlLink_Init(&huart1, 1.0f);              // después de MX_USART1_UART_Init()
+CtrlLink_Init(&huart6, 1.0f);              // después de MX_USART6_UART_Init()
 while (1) {
     CtrlLink_Poll();                        // procesa R / M / D / S
     if (tick_flag) {                        // tu periodo de muestreo
@@ -89,16 +89,18 @@ while (1) {
 
 `CtrlLink_ManualV()` / `ManualW()` regresan 0 si pasan más de 500 ms sin comando `D` (watchdog): si se cae el Bluetooth, el robot se detiene.
 
-### Conexión HC-05 ↔ Nucleo F446RE (USART1)
+### Conexión HC-05 ↔ Nucleo F446RE (USART6)
+
+En Beatrix, PA9 (D8) ya lo usa el encoder derecho, así que el Bluetooth va en USART6. El mapa completo de pines está en [`firmware/stm32/PINOUT.md`](firmware/stm32/PINOUT.md).
 
 | HC-05 | Nucleo |
 |---|---|
 | VCC | 5V |
 | GND | GND |
-| TXD | PA10 (USART1_RX) |
-| RXD | PA9 (USART1_TX) |
+| TXD | PC7 = D9 (USART6_RX) |
+| RXD | PC6 = CN10 pin 4, morpho (USART6_TX) |
 
-En CubeMX: USART1 *Asynchronous*, 8N1, mismo baud que en la GUI, y **NVIC → USART1 global interrupt = Enabled**.
+En CubeMX: USART6 *Asynchronous*, 8N1, mismo baud que en la GUI, y **NVIC → USART6 global interrupt = Enabled**.
 
 ### Ancho de banda
 
