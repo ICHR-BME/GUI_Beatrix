@@ -67,11 +67,8 @@ Después de un error, manda `S` (o cambia de modo) para seguir.
 - La lógica de control (PI, watchdog, paro por encoder al revés, rueda trabada, `auto_max_s`) se probó en la PC con un modelo simple de los motores.
 - **No se ha probado en el robot.** Haz las tres revisiones de arriba antes de ponerlo en el piso.
 
-## Conectar por USB en vez de Bluetooth
+## Bluetooth y USB a la vez
 
-Útil en Mac si el HC-05 no se deja reconectar, o para depurar en la mesa. Compila con el símbolo `BEATRIX_LINK_USB` y la STM32 habla con la GUI por el cable del ST-Link (USART2, PA2/PA3, 9600 baud) en lugar del HC-05:
+El firmware manda y recibe lo mismo por el HC-05 (USART3, PC10/PC11) y por el cable USB del ST-Link (USART2, PA2/PA3), los dos a 9600 baud. En la GUI elige **[BT]** o **[USB]** (Windows: *STMicroelectronics STLink Virtual COM Port*; Mac: `usbmodem…`; Linux: `/dev/ttyACM0`). Usa uno a la vez: si los dos mandan comandos, se mezclan.
 
-- **Makefile:** `make LINK=usb`
-- **STM32CubeIDE:** *Project → Properties → C/C++ Build → Settings → MCU GCC Compiler → Preprocessor* y agrega `BEATRIX_LINK_USB`.
-
-En la GUI elige el puerto **[USB]** (Windows: *STMicroelectronics STLink Virtual COM Port*; Mac: `usbmodem…`; Linux: `/dev/ttyACM0`). Con el cable puesto el robot no debe moverse por el piso: úsalo con las ruedas en el aire.
+El USB sirve para depurar en la mesa o cuando el Bluetooth falla. Con el cable puesto, prueba con las ruedas en el aire.

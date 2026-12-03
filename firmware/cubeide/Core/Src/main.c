@@ -500,7 +500,7 @@ static void oled_splash(void)
     ssd1306_SetCursor(0, 0);
     ssd1306_WriteString("Beatrix", Font_11x18, White);
     ssd1306_SetCursor(0, 24);
-    ssd1306_WriteString("BT USART3 9600", Font_7x10, White);
+    ssd1306_WriteString("BT + USB 9600", Font_7x10, White);
     ssd1306_SetCursor(0, 38);
     ssd1306_WriteString(imu_ok ? "IMU ok" : "IMU no", Font_7x10, White);
     ssd1306_UpdateScreen();
@@ -566,11 +566,8 @@ int main(void)
   HAL_TIM_Base_Start(&htim5);
   imu_init();                       /* ~1 s: el robot debe estar quieto */
   oled_splash();
-#ifdef BEATRIX_LINK_USB
-  CtrlLink_Init(&huart2, 0.0f);     /* GUI por el cable USB (ST-Link), 9600 baud */
-#else
-  CtrlLink_Init(&huart3, 0.0f);     /* GUI por el HC-05; r inicial = 0 mm/s */
-#endif
+  CtrlLink_Init(&huart3, 0.0f);     /* GUI por el HC-05 (USART3); r inicial = 0 mm/s */
+  CtrlLink_AddMirror(&huart2);      /* y a la vez por el cable USB del ST-Link (USART2) */
   ctrl.mode = CTRL_MODE_MANUAL;     /* arranca quieto, en manual */
   boot_report();
   HAL_TIM_Base_Start_IT(&htim6);

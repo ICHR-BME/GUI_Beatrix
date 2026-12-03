@@ -229,10 +229,8 @@ void EXTI9_5_IRQHandler(void)
 }
 
 /* USER CODE BEGIN 1 */
-#ifdef BEATRIX_LINK_USB
 extern UART_HandleTypeDef huart2;
 void USART2_IRQHandler(void) { HAL_UART_IRQHandler(&huart2); }
-#endif
 /* USER CODE END 1 */
 
 /**

@@ -360,11 +360,9 @@ void HAL_UART_MspInit(UART_HandleTypeDef* huart)
     HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
   /* USER CODE BEGIN USART2_MspInit 1 */
-#ifdef BEATRIX_LINK_USB
-    /* Enlace con la GUI por el cable USB (ST-Link VCP) en vez del HC-05 */
+    /* La GUI también habla por el cable USB (ST-Link VCP) */
     HAL_NVIC_SetPriority(USART2_IRQn, 0, 0);
     HAL_NVIC_EnableIRQ(USART2_IRQn);
-#endif
   /* USER CODE END USART2_MspInit 1 */
   }
   else if(huart->Instance==USART3)

@@ -12,12 +12,14 @@
 CtrlLink_t ctrl;
 
 static UART_HandleTypeDef *s_huart;
-static uint8_t  s_rx_byte;
+static UART_HandleTypeDef *s_huart2;            /* espejo opcional (p. ej. USB del ST-Link) */
+static uint8_t  s_rx_byte, s_rx_byte2;
 static uint8_t  s_rx_ring[256];
 static volatile uint8_t s_rx_head, s_rx_tail;   /* uint8_t: da la vuelta solo */
 static char     s_line[64];
 static uint8_t  s_line_len;
 static char     s_tx[112];
+static char     s_tx2[112];
 
 /* cola de mensajes cortos */
 #define MSGQ_N   6u
@@ -121,6 +123,16 @@ static void queue_msg_int(const char *prefix, int32_t v)
 
 static uint8_t uart_ready(void) { return s_huart->gState == HAL_UART_STATE_READY; }
 
+/* Manda s_tx[0..n) por el UART principal y, si está libre, una copia por el espejo */
+static uint8_t tx_start(uint16_t n)
+{
+    if (s_huart2 && s_huart2->gState == HAL_UART_STATE_READY) {
+        memcpy(s_tx2, s_tx, n);
+        HAL_UART_Transmit_IT(s_huart2, (uint8_t *)s_tx2, n);
+    }
+    return HAL_UART_Transmit_IT(s_huart, (uint8_t *)s_tx, n) == HAL_OK;
+}
+
 static void flush_queue(void)
 {
     if (!s_msgq_count || !uart_ready()) return;
@@ -129,7 +141,7 @@ static void flush_queue(void)
     memcpy(s_tx, m, n);
     s_msgq_head = (uint8_t)((s_msgq_head + 1) % MSGQ_N);
     s_msgq_count--;
-    HAL_UART_Transmit_IT(s_huart, (uint8_t *)s_tx, (uint16_t)n);
+    tx_start((uint16_t)n);
 }
 
 /* ------------------------------------------------------------ API */
@@ -144,6 +156,12 @@ void CtrlLink_Init(UART_HandleTypeDef *huart, float initial_ref)
     s_nsegs = 0;
     s_r_run = 0;
     HAL_UART_Receive_IT(s_huart, &s_rx_byte, 1);
+}
+
+void CtrlLink_AddMirror(UART_HandleTypeDef *huart)
+{
+    s_huart2 = huart;
+    if (huart) HAL_UART_Receive_IT(huart, &s_rx_byte2, 1);
 }
 
 static void set_param(const char *name, float v)
@@ -405,7 +423,7 @@ uint8_t CtrlLink_Send(float r, float y, float u)
     p = put_float(p, r); *p++ = ',';
     p = put_float(p, y); *p++ = ',';
     p = put_float(p, u); *p++ = '\n';
-    return HAL_UART_Transmit_IT(s_huart, (uint8_t *)s_tx, (uint16_t)(p - s_tx)) == HAL_OK;
+    return tx_start((uint16_t)(p - s_tx));
 }
 
 uint8_t CtrlLink_SendTelemetry(int32_t enc_l, int32_t enc_r, float yaw_deg,
@@ -422,7 +440,7 @@ uint8_t CtrlLink_SendTelemetry(int32_t enc_l, int32_t enc_r, float yaw_deg,
     p = put_float1(p, d2); *p++ = ',';
     p = put_float1(p, d3); *p++ = ',';
     p = put_float1(p, d4); *p++ = '\n';
-    return HAL_UART_Transmit_IT(s_huart, (uint8_t *)s_tx, (uint16_t)(p - s_tx)) == HAL_OK;
+    return tx_start((uint16_t)(p - s_tx));
 }
 
 void CtrlLink_Print(const char *msg)
@@ -507,20 +525,23 @@ uint16_t CtrlLink_RoutineLength(void) { return s_nsegs; }
 /* ------------------------------------------------------------ callbacks */
 void CtrlLink_OnRxCplt(UART_HandleTypeDef *huart)
 {
-    if (huart != s_huart) return;
+    uint8_t *b;
+    if (huart == s_huart) b = &s_rx_byte;
+    else if (huart && huart == s_huart2) b = &s_rx_byte2;
+    else return;
     uint8_t next = (uint8_t)(s_rx_head + 1);
-    if (next != s_rx_tail) { s_rx_ring[s_rx_head] = s_rx_byte; s_rx_head = next; }
-    HAL_UART_Receive_IT(s_huart, &s_rx_byte, 1);
+    if (next != s_rx_tail) { s_rx_ring[s_rx_head] = *b; s_rx_head = next; }
+    HAL_UART_Receive_IT(huart, b, 1);
 }
 
 void CtrlLink_OnTxCplt(UART_HandleTypeDef *huart) { (void)huart; }
 
 void CtrlLink_OnError(UART_HandleTypeDef *huart)
 {
-    if (huart != s_huart) return;
+    if (huart != s_huart && (!huart || huart != s_huart2)) return;
     /* overrun/ruido típico del Bluetooth: limpiar y seguir escuchando */
     __HAL_UART_CLEAR_OREFLAG(huart);
-    HAL_UART_Receive_IT(s_huart, &s_rx_byte, 1);
+    HAL_UART_Receive_IT(huart, huart == s_huart ? &s_rx_byte : &s_rx_byte2, 1);
 }
 
 #if CTRL_LINK_DEFINE_HAL_CALLBACKS

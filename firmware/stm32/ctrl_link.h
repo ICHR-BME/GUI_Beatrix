@@ -70,6 +70,8 @@ extern CtrlLink_t ctrl;
 
 /* --- básico --- */
 void    CtrlLink_Init(UART_HandleTypeDef *huart, float initial_ref);
+/* Segundo UART que recibe lo mismo y puede mandar comandos (p. ej. USB del ST-Link). */
+void    CtrlLink_AddMirror(UART_HandleTypeDef *huart);
 void    CtrlLink_Poll(void);                       /* llamar seguido en el while(1)   */
 uint8_t CtrlLink_Send(float r, float y, float u);  /* 1 = enviado, 0 = UART ocupado   */
 uint8_t CtrlLink_SendTelemetry(int32_t enc_l, int32_t enc_r, float yaw_deg,
