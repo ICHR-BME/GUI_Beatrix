@@ -661,7 +661,7 @@ static void iwdg_start(void)
 /* respuesta extra a «?»: con esto la GUI sabe si la STM32 se reinició mientras no había enlace */
 void CtrlLink_OnInfo(void)
 {
-    char buf[80];
+    char buf[96];
     snprintf(buf, sizeof buf, "INFO encendida hace %lu s, ultimo reinicio por: %s",
              (unsigned long)(HAL_GetTick() / 1000u), reset_cause());
     CtrlLink_Print(buf);
