@@ -11,8 +11,8 @@
  *           como en PWM_challenge.ioc. IN1 PB0/A3, IN2 PC1/A4, IN3 PC0/A5, IN4 PA4/A2: GPIO_Output.
  *   - Ultrasónicos: ECHO por EXTI en ambos flancos (GPIO_EXTIx, Rising/Falling) y
  *           TIM5 (32 bits, sin pines) libre a 1 µs por cuenta para medir el pulso.
- *           ECHO: US1 PB5/D4 (EXTI5), US2 ver PINOUT.md (PA5 no sirve), US3 PB10/D6, US4 PB3/D3.
- *           TRIG: PB6/D10, PC7/D9, PB4/D5, PA10/D2 como GPIO_Output.
+ *           ECHO: US1 PB6/D10 (EXTI6), US2 PC8/CN10-2 (EXTI8), US3 PB10/D6, US4 PB3/D3.
+ *           TRIG: PB5/D4, PC7/D9, PB4/D5, PA10/D2 como GPIO_Output.
  *   - TIM1 y TIM3: Combined Channels = Encoder Mode TI1 and TI2 (encoders R y L).
  *   - TIM6: interrupción al periodo de muestreo (ej. 10 ms).
  *   - I2C1 (PB8 SCL / PB9 SDA): MPU6050 (0x68), magnetómetro y OLED SSD1306 (0x3C).

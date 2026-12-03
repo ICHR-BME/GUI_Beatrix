@@ -1,4 +1,4 @@
-/* beatrix_pins.h — generado por GUI Beatrix 2026-12-02 19:32
+/* beatrix_pins.h — generado por GUI Beatrix 2026-12-03
  * NO lo edites a mano: cambia los pines en la pestaña "Pines" y vuelve a generarlo.
  * Las señales de timer/USART/I2C también hay que configurarlas en CubeMX (.ioc);
  * abajo está la lista de lo que tiene que decir CubeMX. */
@@ -7,18 +7,18 @@
 
 #include "stm32f4xx_hal.h"
 
-/* Ultrasónico 1 (frontal der.) · TRIG — D10 · PB6  [GPIO_Output] */
+/* Ultrasónico 1 (frontal der.) · TRIG — D4 · PB5  [GPIO_Output] */
 #define US1_TRIG_PORT  GPIOB
-#define US1_TRIG_PIN   GPIO_PIN_6
-/* Ultrasónico 1 (frontal der.) · ECHO — D4 · PB5  [EXTI5] */
+#define US1_TRIG_PIN   GPIO_PIN_5
+/* Ultrasónico 1 (frontal der.) · ECHO — D10 · PB6  [TIM4_CH1 input capture disponible; firmware: EXTI6] */
 #define US1_ECHO_PORT  GPIOB
-#define US1_ECHO_PIN   GPIO_PIN_5
+#define US1_ECHO_PIN   GPIO_PIN_6
 /* Ultrasónico 2 (costado der.) · TRIG — D9 · PC7  [GPIO_Output] */
 #define US2_TRIG_PORT  GPIOC
 #define US2_TRIG_PIN   GPIO_PIN_7
-/* Ultrasónico 2 (costado der.) · ECHO — D13 · PA5  [EXTI5] */
-#define US2_ECHO_PORT  GPIOA
-#define US2_ECHO_PIN   GPIO_PIN_5
+/* Ultrasónico 2 (costado der.) · ECHO — PC8 (morpho)  [EXTI8] */
+#define US2_ECHO_PORT  GPIOC
+#define US2_ECHO_PIN   GPIO_PIN_8
 /* Ultrasónico 3 (frontal izq.) · TRIG — D5 · PB4  [GPIO_Output] */
 #define US3_TRIG_PORT  GPIOB
 #define US3_TRIG_PIN   GPIO_PIN_4
@@ -82,10 +82,10 @@
 
 /* Tabla para reasignar en caliente (comando P,<señal>,<pin>) — solo GPIO simples */
 #define BEATRIX_RUNTIME_PINS(X) \
-    X(US1_TRIG, "PB6") \
-    X(US1_ECHO, "PB5") \
+    X(US1_TRIG, "PB5") \
+    X(US1_ECHO, "PB6") \
     X(US2_TRIG, "PC7") \
-    X(US2_ECHO, "PA5") \
+    X(US2_ECHO, "PC8") \
     X(US3_TRIG, "PB4") \
     X(US3_ECHO, "PB10") \
     X(US4_TRIG, "PA10") \
@@ -96,10 +96,10 @@
     X(MOT_R_IN2, "PA4")
 
 /* Lista para CubeMX:
- *   US1_TRIG: PB6 → GPIO_Output
- *   US1_ECHO: PB5 → EXTI5
+ *   US1_TRIG: PB5 → GPIO_Output
+ *   US1_ECHO: PB6 → EXTI6
  *   US2_TRIG: PC7 → GPIO_Output
- *   US2_ECHO: PA5 → EXTI5
+ *   US2_ECHO: PC8 → EXTI8
  *   US3_TRIG: PB4 → GPIO_Output
  *   US3_ECHO: PB10 → EXTI10
  *   US4_TRIG: PA10 → GPIO_Output

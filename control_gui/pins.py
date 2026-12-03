@@ -110,7 +110,7 @@ class Signal:
 
 def default_signals() -> list[Signal]:
     # Fotos del robot (dic 2026): 1 y 3 al frente, 2 y 4 en los costados.
-    us = {1: ("PB6", "PB5", "frontal der."), 2: ("PC7", "PA5", "costado der."),
+    us = {1: ("PB5", "PB6", "frontal der."), 2: ("PC7", "PC8", "costado der."),
           3: ("PB4", "PB10", "frontal izq."), 4: ("PA10", "PB3", "costado izq.")}
     s = []
     for i, (trig, echo, where) in us.items():
@@ -140,6 +140,9 @@ def default_signals() -> list[Signal]:
 # y mover el Bluetooth a USART3); al cargar un archivo v1 se actualizan solo esos.
 V1_DEFAULTS = {"US1_TRIG": "PB3", "US1_ECHO": "PB6", "BT_TX": "PC6", "BT_RX": "PC7"}
 V1_US_POSITION = {"US1": "FL", "US2": "FR", "US3": "L", "US4": "R"}
+# Cableado de ultrasónicos antes del cambio de dic. 2026; al cargarlo, actualiza
+# solo estos valores de fábrica y conserva las reasignaciones manuales.
+V3_WIRING_DEFAULTS = {"US1_TRIG": "PB6", "US1_ECHO": "PB5", "US2_ECHO": "PA5"}
 
 RUNTIME_KINDS = {"trig", "echo", "gpio_out"}  # se pueden reasignar con P,... sin recompilar
 
@@ -154,7 +157,7 @@ class PinConfig:
         return next((s for s in self.signals if s.name == name), None)
 
     def to_json(self) -> dict:
-        return {"format": "beatrix-pins", "version": 3,
+        return {"format": "beatrix-pins", "version": 4,
                 "signals": {s.name: s.pin for s in self.signals},
                 "us_position": self.us_position}
 
@@ -169,6 +172,8 @@ class PinConfig:
                 continue
             if old and (pin or "") == V1_DEFAULTS.get(name, ""):
                 continue        # valor de fábrica de v1: se cambia por el cableado actual
+            if ver < 4 and name in V3_WIRING_DEFAULTS and pin == V3_WIRING_DEFAULTS[name]:
+                continue        # actualiza los pines de ultrasonidos de fábrica
             if ver < 3 and not pin and name.startswith("MOT_"):
                 continue        # motores pendientes antes de v3: toma los de PWM_challenge.ioc
             s.pin = pin or ""
@@ -368,6 +373,8 @@ def generate_header(cfg: PinConfig) -> str:
             continue
         port, num = "GPIO" + s.pin[1], s.pin[2:]
         extra = f"  [{c.periph}]" if c and c.periph else ""
+        if s.kind == "echo" and c and c.periph.endswith("input capture"):
+            extra = f"  [{c.periph} disponible; firmware: EXTI{s.pin[2:]}]"
         L.append(f"/* {s.label} — {pin_label(s.pin)}{extra} */")
         L.append(f"#define {s.name}_PORT  {port}")
         L.append(f"#define {s.name}_PIN   GPIO_PIN_{num}")
@@ -405,6 +412,10 @@ def cubemx_checklist(cfg: PinConfig, res: dict[str, Check] | None = None) -> lis
             out.append(f"{s.group}: {c.periph} Asynchronous 8N1 + NVIC global interrupt")
         elif s.kind.startswith("i2c"):
             out.append(f"{s.group}: {c.periph} (I2C, 100/400 kHz)")
+        elif s.kind == "echo":
+            # El firmware incluido usa EXTI en ambos flancos y TIM5 libre para
+            # medir el pulso; un canal de captura disponible es solo alternativo.
+            out.append(f"{s.name}: {s.pin} → EXTI{s.pin[2:]} (Rising/Falling)")
         else:
             out.append(f"{s.name}: {s.pin} → {c.periph}")
     return out

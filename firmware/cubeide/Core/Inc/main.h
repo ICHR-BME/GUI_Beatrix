@@ -111,10 +111,10 @@ void Error_Handler(void);
 #define US4_ECHO_EXTI_IRQn EXTI3_IRQn
 #define US3_TRIG_Pin GPIO_PIN_4
 #define US3_TRIG_GPIO_Port GPIOB
-#define US1_ECHO_Pin GPIO_PIN_5
+#define US1_ECHO_Pin GPIO_PIN_6
 #define US1_ECHO_GPIO_Port GPIOB
 #define US1_ECHO_EXTI_IRQn EXTI9_5_IRQn
-#define US1_TRIG_Pin GPIO_PIN_6
+#define US1_TRIG_Pin GPIO_PIN_5
 #define US1_TRIG_GPIO_Port GPIOB
 
 /* USER CODE BEGIN Private defines */
