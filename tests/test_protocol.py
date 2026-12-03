@@ -321,3 +321,28 @@ def test_radar_view_draws_without_errors():
     rv.clear_echoes()
     assert not rv.echoes
     app.processEvents()
+
+
+def test_port_list_macos_and_windows():
+    from unittest import mock
+    from control_gui import link
+
+    class P:
+        def __init__(self, dev, desc="n/a", hwid="n/a"):
+            self.device, self.description, self.hwid = dev, desc, hwid
+
+    ports = [P("/dev/cu.Bluetooth-Incoming-Port"), P("/dev/tty.Bluetooth-Incoming-Port"),
+             P("/dev/tty.HC-05"), P("/dev/cu.HC-05"), P("/dev/cu.debug-console"),
+             P("/dev/tty.usbmodem1103", "STM32 STLink", "USB VID:PID=0483:374B"),
+             P("/dev/cu.usbmodem1103", "STM32 STLink", "USB VID:PID=0483:374B"),
+             P("COM8", "Serial BT", "BTHENUM\\{00001101}\\7&1&000000000000_0"),
+             P("COM7", "Serial BT", "BTHENUM\\{00001101}\\7&1&98D331F5A1B2_C")]
+    with mock.patch.object(link.list_ports, "comports", return_value=ports):
+        out = link.list_serial_ports()
+    devs = [p.device for p in out]
+    assert devs[0] == "COM7"                       # Windows: el COM saliente primero
+    assert "/dev/cu.HC-05" in devs and "/dev/tty.HC-05" not in devs
+    assert not any("Incoming" in d or "debug-console" in d for d in devs)
+    usb = [p for p in out if p.device == "/dev/cu.usbmodem1103"][0]
+    assert usb.label.startswith("[USB] usbmodem1103")
+    assert "ocupado" in link.friendly_open_error("/dev/cu.HC-05", OSError(16, "Resource busy"))

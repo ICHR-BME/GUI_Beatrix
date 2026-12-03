@@ -27,15 +27,28 @@ class PortInfo:
     score: int  # mayor = mejor candidato para auto-conexión
 
 
+# Puertos que macOS crea siempre y que nunca son el robot
+_MAC_IGNORE = ("bluetooth-incoming-port", "debug-console", "wlan-debug", "bluetooth-modem")
+
+
 def list_serial_ports() -> list[PortInfo]:
     out: list[PortInfo] = []
-    for p in list_ports.comports():
+    ports = list(list_ports.comports())
+    devices = {p.device for p in ports}
+    for p in ports:
         desc = p.description or ""
         hwid = (p.hwid or "").upper()
         dev = p.device
+        low = dev.lower()
+        if any(k in low for k in _MAC_IGNORE):
+            continue
+        # macOS crea /dev/tty.X y /dev/cu.X para cada puerto: solo /dev/cu.X sirve para
+        # abrirlo desde un programa (tty.X espera la señal de portadora y se queda colgado).
+        if dev.startswith("/dev/tty.") and dev.replace("/dev/tty.", "/dev/cu.", 1) in devices:
+            continue
         text = f"{desc} {hwid} {dev}".lower()
         bt = ("bluetooth" in text or "bthenum" in text or "rfcomm" in text
-              or "hc-0" in text or "hc0" in text)
+              or "hc-0" in text or "hc0" in text or "devb" in text)
         score = 0
         if bt:
             score = 10
@@ -43,15 +56,33 @@ def list_serial_ports() -> list[PortInfo]:
             # MAC del módulo en el HWID; el "entrante" trae puros ceros.
             if "BTHENUM" in hwid and "000000000000" not in hwid:
                 score = 20
-            if dev.startswith("/dev/tty.") :  # macOS: preferir /dev/cu.*
+            if dev.startswith("/dev/tty."):
                 score -= 5
-        elif "stlink" in text or "st-link" in text or "stm" in text:
-            score = 5  # ST-Link Virtual COM (cable USB)
+        elif "stlink" in text or "st-link" in text or "stm" in text or "VID:PID=0483" in hwid:
+            score = 5  # ST-Link Virtual COM (cable USB); en Mac sale como /dev/cu.usbmodem…
         tag = "[BT] " if bt else ("[USB] " if score == 5 else "")
-        label = f"{tag}{dev} — {desc}" if desc and desc != "n/a" else f"{tag}{dev}"
+        name = dev.replace("/dev/cu.", "") if dev.startswith("/dev/cu.") else dev
+        label = f"{tag}{name} — {desc}" if desc and desc != "n/a" else f"{tag}{name}"
         out.append(PortInfo(dev, label, bt, score))
     out.sort(key=lambda x: (-x.score, x.device))
     return out
+
+
+def friendly_open_error(dev: str, err: Exception) -> str:
+    """Mensaje de error al abrir el puerto, con la causa más probable según el sistema."""
+    msg = str(err)
+    low = msg.lower()
+    if "busy" in low or "errno 16" in low:
+        return (f"{dev} está ocupado. Cierra otros programas que lo usen (monitor serial, screen, "
+                "Arduino). En Mac, si el HC-05 aparece «Conectado» en Bluetooth, desconéctalo ahí "
+                "(no lo olvides) y vuelve a intentar.")
+    if "permission" in low or "access is denied" in low or "errno 13" in low:
+        return (f"Sin permiso para abrir {dev}. Otro programa lo tiene abierto"
+                + (" o tu usuario no está en el grupo dialout (Linux)." if dev.startswith("/dev/tty") else "."))
+    if "no such file" in low or "could not open port" in low or "errno 2" in low:
+        return (f"{dev} ya no existe. Pulsa ↻. En Mac, si el HC-05 dejó de aparecer, quítalo en "
+                "Ajustes → Bluetooth (Olvidar) y vuelve a emparejarlo.")
+    return msg
 
 
 class LinkStats:
@@ -170,7 +201,10 @@ class SerialLink(BaseLink):
         ser.baudrate = self.baud
         ser.timeout = 0.02
         ser.write_timeout = 1.0
-        ser.open()  # con Bluetooth puede tardar unos segundos
+        try:
+            ser.open()  # con Bluetooth puede tardar unos segundos
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError(friendly_open_error(self.port, exc)) from exc
         try:
             ser.reset_input_buffer()
         except Exception:  # noqa: BLE001

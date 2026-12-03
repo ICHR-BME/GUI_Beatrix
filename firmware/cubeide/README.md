@@ -66,3 +66,12 @@ Después de un error, manda `S` (o cambia de modo) para seguir.
 - Compila sin advertencias (`make` aquí y CI en GitHub).
 - La lógica de control (PI, watchdog, paro por encoder al revés, rueda trabada, `auto_max_s`) se probó en la PC con un modelo simple de los motores.
 - **No se ha probado en el robot.** Haz las tres revisiones de arriba antes de ponerlo en el piso.
+
+## Conectar por USB en vez de Bluetooth
+
+Útil en Mac si el HC-05 no se deja reconectar, o para depurar en la mesa. Compila con el símbolo `BEATRIX_LINK_USB` y la STM32 habla con la GUI por el cable del ST-Link (USART2, PA2/PA3, 9600 baud) en lugar del HC-05:
+
+- **Makefile:** `make LINK=usb`
+- **STM32CubeIDE:** *Project → Properties → C/C++ Build → Settings → MCU GCC Compiler → Preprocessor* y agrega `BEATRIX_LINK_USB`.
+
+En la GUI elige el puerto **[USB]** (Windows: *STMicroelectronics STLink Virtual COM Port*; Mac: `usbmodem…`; Linux: `/dev/ttyACM0`). Con el cable puesto el robot no debe moverse por el piso: úsalo con las ruedas en el aire.

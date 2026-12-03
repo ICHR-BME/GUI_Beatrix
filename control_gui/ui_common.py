@@ -244,3 +244,9 @@ def row(*widgets, spacing: int = 6) -> QHBoxLayout:
 
 
 ALIGN_RIGHT = Qt.AlignRight | Qt.AlignVCenter
+
+
+def key_label(seq: str) -> str:
+    """Atajo como lo muestra el sistema: «Ctrl+R» en Windows/Linux, «⌘R» en Mac."""
+    from PySide6.QtGui import QKeySequence
+    return QKeySequence(seq).toString(QKeySequence.NativeText)

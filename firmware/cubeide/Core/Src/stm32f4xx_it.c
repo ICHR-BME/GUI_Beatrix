@@ -228,6 +228,13 @@ void EXTI9_5_IRQHandler(void)
   /* USER CODE END EXTI9_5_IRQn 1 */
 }
 
+/* USER CODE BEGIN 1 */
+#ifdef BEATRIX_LINK_USB
+extern UART_HandleTypeDef huart2;
+void USART2_IRQHandler(void) { HAL_UART_IRQHandler(&huart2); }
+#endif
+/* USER CODE END 1 */
+
 /**
   * @brief This function handles USART3 global interrupt.
   */

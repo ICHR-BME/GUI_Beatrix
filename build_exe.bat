@@ -1,7 +1,7 @@
 @echo off
 REM Genera dist\Beatrix-Control-Link.exe (un solo archivo, no requiere Python).
 cd /d "%~dp0"
-where py >/dev/null 2>/dev/null && (set PY=py -3) || (set PY=python)
+where py >nul 2>nul && (set PY=py -3) || (set PY=python)
 if not exist .venv\Scripts\python.exe (
   %PY% -m venv .venv || (echo No se encontro Python 3. & pause & exit /b 1)
   .venv\Scripts\python.exe -m pip install -r requirements.txt

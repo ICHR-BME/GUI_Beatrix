@@ -18,7 +18,7 @@ from . import nav as N
 from . import routines as R
 from . import storage
 from . import theme as T
-from .ui_common import Segmented, button, card, faint, icon_button, legend, muted, style_plot
+from .ui_common import Segmented, key_label, button, card, faint, icon_button, legend, muted, style_plot
 
 MAX_ONBOARD = 128
 
@@ -58,7 +58,7 @@ class RoutinesTab(QWidget):
         lib, ll = card("Rutinas guardadas")
         lib.setMinimumWidth(220)
         row = QHBoxLayout()
-        self.rec_btn = button("Grabar nueva", "rec", "Graba lo que hagas en modo manual (Ctrl+R)",
+        self.rec_btn = button("Grabar nueva", "rec", f"Graba lo que hagas en modo manual ({key_label('Ctrl+R')})",
                               slot=lambda: self.ctx.toggle_record(), checkable=True, ico="rec")
         row.addWidget(self.rec_btn, 1)
         ll.addLayout(row)

@@ -7,6 +7,10 @@ OBJCOPY := $(PREFIX)objcopy
 SIZE := $(PREFIX)size
 MCU := -mcpu=cortex-m4 -mthumb -mfpu=fpv4-sp-d16 -mfloat-abi=hard
 DEFS := -DUSE_HAL_DRIVER -DSTM32F446xx
+# make LINK=usb  -> la GUI habla por el cable USB (ST-Link, USART2) en vez del HC-05
+ifeq ($(LINK),usb)
+DEFS += -DBEATRIX_LINK_USB
+endif
 INC := -ICore/Inc -IDrivers/STM32F4xx_HAL_Driver/Inc -IDrivers/STM32F4xx_HAL_Driver/Inc/Legacy \
        -IDrivers/CMSIS/Device/ST/STM32F4xx/Include -IDrivers/CMSIS/Include
 CFLAGS := $(MCU) $(DEFS) $(INC) -O2 -g -ffunction-sections -fdata-sections -Wall -Wextra

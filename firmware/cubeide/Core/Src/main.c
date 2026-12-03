@@ -566,7 +566,11 @@ int main(void)
   HAL_TIM_Base_Start(&htim5);
   imu_init();                       /* ~1 s: el robot debe estar quieto */
   oled_splash();
-  CtrlLink_Init(&huart3, 0.0f);     /* r inicial = 0 mm/s */
+#ifdef BEATRIX_LINK_USB
+  CtrlLink_Init(&huart2, 0.0f);     /* GUI por el cable USB (ST-Link), 9600 baud */
+#else
+  CtrlLink_Init(&huart3, 0.0f);     /* GUI por el HC-05; r inicial = 0 mm/s */
+#endif
   ctrl.mode = CTRL_MODE_MANUAL;     /* arranca quieto, en manual */
   boot_report();
   HAL_TIM_Base_Start_IT(&htim6);

@@ -31,7 +31,7 @@ from .icons import icon
 from .link import DEMO_PORT, BaseLink, DemoLink, SerialLink, list_serial_ports
 from .robot import RobotGeometry
 from .sim import DEFAULT_SEED, START_POSE, make_track, make_walls
-from .ui_common import (Kpi, Note, Segmented, b, button, card, field, icon_button, legend, muted,
+from .ui_common import (Kpi, key_label, Note, Segmented, b, button, card, field, icon_button, legend, muted,
                         restyle, row, style_plot)
 from .ui_help import ManualDialog
 from .ui_params import ParamsTab
@@ -264,7 +264,7 @@ class MainWindow(QMainWindow):
             bt.setCursor(Qt.PointingHandCursor)
             bt.setIcon(icon(ico, T.MUTED, 15))
             bt.setIconSize(QSize(15, 15))
-            bt.setToolTip(f"Alt+{i + 1}")
+            bt.setToolTip(key_label(f"Alt+{i + 1}"))
             bt.clicked.connect(lambda _c=False, k=i: self.show_tab(k))
             th.addWidget(bt)
             self.tab_btns.append(bt)
@@ -366,7 +366,7 @@ class MainWindow(QMainWindow):
 
     def _build_mode(self) -> QWidget:
         f, lay = card("Modo")
-        self.mode_seg = Segmented(["Automático", "Manual", "Evasión"], ["Ctrl+1", "Ctrl+2", "Ctrl+3"])
+        self.mode_seg = Segmented(["Automático", "Manual", "Evasión"], [key_label(f"Ctrl+{i}") for i in (1, 2, 3)])
         self.mode_seg.changed.connect(self.set_mode)
         lay.addWidget(self.mode_seg)
         self.mode_pages = []
@@ -411,12 +411,12 @@ class MainWindow(QMainWindow):
         self.speed_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.speed.valueChanged.connect(lambda x: self.speed_lbl.setText(f"{x} %"))
         ml.addLayout(row(QLabel("Velocidad", objectName="muted"), self.speed, self.speed_lbl, spacing=10))
-        self.rec_btn = button("Grabar", "rec", "Graba una rutina con lo que manejes (Ctrl+R)",
+        self.rec_btn = button("Grabar", "rec", f"Graba una rutina con lo que manejes ({key_label('Ctrl+R')})",
                               slot=self.toggle_record, checkable=True, ico="rec")
         ml.addLayout(row(self.rec_btn,
                          button("Rutina", "play", "Reproduce la rutina seleccionada en la pestaña Rutinas (F5)",
                                 slot=lambda: self.routines_tab.play(), ico="play")))
-        ml.addWidget(muted("W A S D o flechas · Espacio = paro · Ctrl+R = grabar"))
+        ml.addWidget(muted(f"W A S D o flechas · Espacio = paro · {key_label('Ctrl+R')} = grabar"))
         self.mode_pages.append(m)
         lay.addWidget(m)
 
@@ -1481,7 +1481,10 @@ def main() -> int:
     app.setWindowIcon(QIcon(os.path.join(os.path.dirname(__file__), "icon.png")))
     w = MainWindow()
     w.show()
-    if "--demo" in sys.argv:
+    if "--demo" in sys.argv or "--selftest" in sys.argv:
         w.port_cb.setCurrentIndex(w.port_cb.findData(DEMO_PORT))
         w.connect_link()
+    if "--selftest" in sys.argv:  # CI: arrancar, correr el Demo 3 s y salir
+        from PySide6.QtCore import QTimer
+        QTimer.singleShot(3000, app.quit)
     return app.exec()

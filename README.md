@@ -10,19 +10,99 @@ El diseño sigue el app kit de **ORION x FrED** (tarjetas, pestañas en píldora
 
 ![screenshot](assets/screenshot.png)
 
-## Inicio rápido (Windows)
+## Instalación
 
-**Opción A: sin instalar nada.** Descarga `Beatrix-Control-Link.exe` de [Releases](../../releases) o de la pestaña **Actions** (último build → *Artifacts*).
+Funciona en **Windows 10/11**, **macOS 12 o más nuevo** (Intel y Apple Silicon) y **Linux**. Hay dos formas: la app ya armada (no necesita Python) o correrlo desde el código.
 
-**Opción B: desde el código.** Instala Python 3.10+ (marca *Add to PATH*), clona el repo y haz **doble clic en `run.bat`**:
+| | App lista (sin Python) | Desde el código |
+|---|---|---|
+| **Windows** | `Beatrix-Control-Link.exe` | doble clic en `run.bat` |
+| **macOS** | `Beatrix-macOS.zip` → `Beatrix.app` | doble clic en `run.command` (o `./run.sh`) |
+| **Linux** | — | `./run.sh` |
 
-```bat
+Las apps listas se descargan de [Releases](../../releases) o de la pestaña **Actions** (último build verde → *Artifacts*).
+
+Para probar sin robot, agrega `--demo` (`run.bat --demo`, `./run.sh --demo`) o elige **Demo** en la lista de puertos.
+
+### Windows
+
+1. **Opción A:** descarga `Beatrix-Control-Link.exe` y ábrelo. Si SmartScreen avisa, *Más información → Ejecutar de todas formas*.
+2. **Opción B:** instala [Python 3.10+](https://www.python.org/downloads/windows/) marcando **Add python.exe to PATH**, y luego:
+
+   ```bat
+   git clone https://github.com/ICHR-BME/GUI_Beatrix.git
+   cd GUI_Beatrix
+   run.bat
+   ```
+
+   La primera vez crea `.venv` e instala las dependencias (1–2 min). Para generar tu propio `.exe`: `build_exe.bat`.
+
+### macOS
+
+**Opción A: app lista.**
+
+1. Descarga `Beatrix-macOS.zip`, descomprímelo y arrastra **Beatrix** a *Aplicaciones*.
+2. La app no está firmada con un certificado de Apple, así que la primera vez macOS la bloquea. Ábrela con **clic derecho → Abrir → Abrir**. En macOS 15 (Sequoia) o más nuevo ese botón ya no aparece: intenta abrirla una vez, ve a *Ajustes del Sistema → Privacidad y seguridad* y pulsa **Abrir de todas formas**. Desde Terminal también funciona:
+
+   ```bash
+   xattr -dr com.apple.quarantine /Applications/Beatrix.app
+   ```
+
+**Opción B: desde el código.**
+
+1. Instala Python 3.10 o más nuevo. El `python3` que trae macOS (el de las herramientas de Xcode) suele ser 3.9 y **no sirve**. Usa el instalador de [python.org](https://www.python.org/downloads/macos/) o Homebrew:
+
+   ```bash
+   brew install python@3.12
+   ```
+
+2. Clona y corre:
+
+   ```bash
+   git clone https://github.com/ICHR-BME/GUI_Beatrix.git
+   cd GUI_Beatrix
+   ./run.sh            # o ./run.sh --demo
+   ```
+
+   Después basta con **doble clic en `run.command`** desde el Finder. `run.sh` busca solo el Python más nuevo que haya (3.13 → 3.10) y rehace `.venv` si se rompe.
+
+3. Para armar tu propia app: `./build_app.sh` (deja `dist/Beatrix.app` y `dist/Beatrix-macOS.zip`).
+
+**Conectar el HC-05 en Mac**
+
+1. Prende el robot (el LED del HC-05 parpadea rápido).
+2. *Ajustes del Sistema → Bluetooth*, busca **HC-05** y pulsa *Conectar*. PIN `1234` (o `0000`).
+3. Si después de emparejarlo aparece como **Conectado**, desconéctalo ahí: no lo olvides, solo desconéctalo. Mientras macOS tenga abierta la conexión, ningún programa puede usar el puerto y sale *Resource busy*.
+4. En la GUI elige el puerto **[BT] HC-05** (en Terminal se ve como `/dev/cu.HC-05` o `/dev/cu.HC-05-DevB`) y pulsa **Conectar**.
+
+La GUI solo enseña los puertos `/dev/cu.*`. Los `/dev/tty.*` del mismo módulo se ocultan porque se quedan esperando la señal de portadora y congelan la apertura, y `Bluetooth-Incoming-Port` / `debug-console` se ocultan porque nunca son el robot. Con el cable USB del ST-Link, la Nucleo aparece como **[USB] usbmodem…**; no necesita driver.
+
+> **Ojo con macOS y el HC-05.** El HC-05 usa Bluetooth clásico (SPP). macOS lo soporta, pero en versiones recientes hay reportes de que se empareja la primera vez y luego no se reconecta, o de que el puerto aparece «ocupado» ([Apple Community](https://discussions.apple.com/thread/255488094), [foro de Arduino](https://forum.arduino.cc/t/macos-monterey-cant-reconnect-to-hc-05-bluetooth-without-remove-re-add/1016587)). Si pasa: apaga y prende el robot, y si no aparece, *Olvidar* el HC-05 en Bluetooth y emparéjalo otra vez. Si nada funciona, usa el cable USB: compila el firmware con `make LINK=usb` y la GUI habla con la Nucleo por el ST-Link ([firmware/cubeide/README.md](firmware/cubeide/README.md#conectar-por-usb-en-vez-de-bluetooth)).
+
+En Mac los atajos usan **⌘** en vez de Ctrl (⌘R graba, ⌘1/2/3 cambian de modo) y **⌥** en vez de Alt (⌥1…5 cambian de pestaña). Los textos y tooltips de la GUI ya los muestran así. Los datos se guardan en `~/Documents/Beatrix/`.
+
+### Linux
+
+```bash
+sudo apt install python3 python3-venv          # Debian/Ubuntu
+sudo usermod -aG dialout $USER                 # permiso para los puertos serie; cierra sesión y vuelve a entrar
 git clone https://github.com/ICHR-BME/GUI_Beatrix.git
 cd GUI_Beatrix
-run.bat            :: o: run.bat --demo  (STM32 y robot simulados)
+./run.sh
 ```
 
-En Linux o macOS se usa `./run.sh`.
+Para el HC-05: empareja con `bluetoothctl` y crea el puerto con `sudo rfcomm bind 0 <MAC-del-HC-05>`; aparecerá como `/dev/rfcomm0`.
+
+### Problemas al instalar
+
+| Síntoma | Solución |
+|---|---|
+| `No encontré Python 3.10 o más nuevo` | Instala Python desde python.org (Windows: marca *Add to PATH*) o con `brew install python@3.12`. |
+| Mac: *«Beatrix» no se puede abrir porque Apple no puede comprobar…* | Clic derecho → Abrir, o *Privacidad y seguridad → Abrir de todas formas*, o el comando `xattr` de arriba. |
+| Mac: `run.command` no abre, *permiso denegado* | En Terminal: `chmod +x run.sh run.command` (pasa si bajaste el ZIP en vez de clonar). |
+| Mac: `xcrun: error: invalid active developer path` al usar `git` | `xcode-select --install`, o baja el repo como ZIP desde GitHub. |
+| `qt.qpa.plugin: Could not load the Qt platform plugin "xcb"` (Linux) | `sudo apt install libxcb-cursor0`. |
+| La instalación quedó a medias | Borra la carpeta `.venv` y vuelve a correr `run.bat` / `./run.sh`. |
 
 ## Qué hace
 
@@ -36,7 +116,7 @@ En Linux o macOS se usa `./run.sh`.
 | **Parámetros** | Tabla de parámetros del firmware (`K,nombre,valor`: kp, ki, d_stop…), medidas del robot y opciones (logs en CSV, cuenta regresiva…). |
 | **Respuesta** | r, y, e y u en vivo; Mp, tr, ts (2 %) y e_ss del último escalón; exporta CSV y PNG. |
 
-Los datos se guardan en `Documentos\Beatrix\` (rutinas en JSON, logs en CSV, pines y configuración).
+Los datos se guardan en `Documentos\Beatrix\` en Windows y `~/Documents/Beatrix/` en Mac y Linux (rutinas en JSON, logs en CSV, pines y configuración).
 
 ## Capturas
 
@@ -66,7 +146,7 @@ El mapa de pines completo está en [`firmware/stm32/PINOUT.md`](firmware/stm32/P
 
 ## Estado del proyecto
 
-**Listo:** GUI completa con el diseño de ORION (conexión, modos, gráficas, rutinas, mapa, pines, parámetros, manual), firmware `ctrl_link` v2.1 y `nav.c` probados en PC (nav.c se compara paso a paso con la versión de Python), modo Demo con robot simulado y builds del `.exe` en GitHub Actions.
+**Listo:** GUI completa con el diseño de ORION (conexión, modos, gráficas, rutinas, mapa, pines, parámetros, manual), firmware `ctrl_link` v2.1 y `nav.c` probados en PC (nav.c se compara paso a paso con la versión de Python), modo Demo con robot simulado y builds del `.exe` (Windows) y la `.app` (macOS) en GitHub Actions.
 
 **Pendiente:**
 

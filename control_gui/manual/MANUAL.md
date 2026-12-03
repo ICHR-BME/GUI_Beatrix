@@ -36,9 +36,12 @@ GUI Beatrix es el programa de escritorio para manejar y revisar a **Beatrix**, e
 
 | Forma | Qué hacer |
 |---|---|
-| **.exe** (no necesita Python) | Descarga `Beatrix-Control-Link.exe` desde *Releases* o *Actions → Artifacts* del repo y ábrelo. |
-| **Desde el código** | Doble clic en `run.bat`. La primera vez instala todo (tarda 1–2 min). |
-| **Sin robot** | `run.bat --demo`, o elige **Demo** en la lista de puertos. |
+| **Windows, .exe** (no necesita Python) | Descarga `Beatrix-Control-Link.exe` desde *Releases* o *Actions → Artifacts* del repo y ábrelo. |
+| **Mac, .app** (no necesita Python) | Descarga `Beatrix-macOS.zip`, descomprímelo y arrastra **Beatrix** a *Aplicaciones*. La primera vez ábrelo con **clic derecho → Abrir** (la app no está firmada; ver README). |
+| **Desde el código** | Windows: doble clic en `run.bat`. Mac: doble clic en `run.command` (o `./run.sh` en Terminal). Linux: `./run.sh`. La primera vez instala todo (tarda 1–2 min). |
+| **Sin robot** | `run.bat --demo` / `./run.sh --demo`, o elige **Demo** en la lista de puertos. |
+
+> En Mac los atajos usan **⌘** en lugar de Ctrl (⌘R graba, ⌘1/2/3 cambian de modo) y **⌥** en lugar de Alt (⌥1…5 cambian de pestaña). Los textos del programa ya los muestran así.
 
 El modo **Demo** simula a la STM32 y a un robot en una pista de 4 × 3 m con tres cajas. Responde a todos los comandos igual que el firmware, así que sirve para aprender a usar el programa y para probar rutinas antes de usarlas con el robot real.
 
@@ -46,7 +49,9 @@ El modo **Demo** simula a la STM32 y a un robot en una pista de 4 × 3 m con tre
 
 ![](img/panel_conexion.png)
 
-1. **Empareja el HC-05** una sola vez en *Configuración → Bluetooth* de Windows (PIN `1234` o `0000`).
+1. **Empareja el HC-05** una sola vez (PIN `1234` o `0000`):
+   - **Windows**: *Configuración → Bluetooth y dispositivos → Agregar dispositivo*.
+   - **Mac**: *Ajustes del Sistema → Bluetooth*, busca **HC-05** y pulsa *Conectar*. Después de emparejarlo, si sale «Conectado», **desconéctalo ahí** (no lo olvides): mientras macOS lo tenga abierto, ningún programa puede usar el puerto.
 2. En **Puerto** elige el que dice **[BT]**. El programa ya selecciona el que tiene más probabilidad de funcionar.
 3. **Baudios**: tiene que ser el mismo que el UART de la STM32. El HC-05 viene de fábrica a **9600**.
 4. Pulsa **Conectar**. Con Bluetooth tarda de 2 a 5 segundos.
@@ -63,6 +68,8 @@ El indicador de arriba a la derecha dice cómo va la conexión:
 | ● Reconectando… | Se cayó el Bluetooth y el programa lo intenta de nuevo (hasta 5 veces). |
 
 > Windows crea **dos puertos COM** por cada HC-05. Si uno se queda en *sin datos*, prueba el otro.
+>
+> En Mac el puerto se llama como el módulo (`HC-05`, `HC-05-DevB`…). El programa solo enseña la versión `/dev/cu.…`, que es la que sirve; la `/dev/tty.…` se queda colgada al abrirla.
 
 ## 3. La pantalla
 
@@ -388,7 +395,8 @@ El protocolo completo está en el README.
 
 | Síntoma | Qué revisar |
 |---|---|
-| No aparece ningún puerto [BT] | Empareja el HC-05 en Windows. Pulsa ↻. |
+| No aparece ningún puerto [BT] | Empareja el HC-05 (Windows o Mac). Pulsa ↻. En Mac, si ya estaba emparejado y no aparece, quítalo en *Ajustes → Bluetooth* (Olvidar) y vuelve a emparejarlo. |
+| Mac: "Resource busy" / *está ocupado* | macOS dejó abierta la conexión. En *Ajustes → Bluetooth* desconecta el HC-05 (no lo olvides), o apaga y prende el robot, y vuelve a pulsar Conectar. |
 | "Access denied" / "PermissionError" | Otro programa tiene abierto el COM (monitor serial de CubeIDE, PuTTY, Arduino). Ciérralo. |
 | *Conectado · sin datos* | Prueba el otro COM del módulo. Revisa los baudios y que TX/RX estén cruzados (TX de la STM32 → RXD del HC-05). Abre la Consola para ver si llega algo. |
 | Basura rara en la consola | Los baudios no coinciden entre el HC-05, la STM32 y la GUI. |
