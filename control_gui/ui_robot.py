@@ -7,12 +7,15 @@ import math
 import numpy as np
 import pyqtgraph as pg
 from PySide6.QtCore import Qt
+from PySide6.QtCore import QSettings
 from PySide6.QtWidgets import (QCheckBox, QGraphicsRectItem, QGridLayout, QHBoxLayout, QLabel,
-                               QProgressBar, QVBoxLayout, QWidget)
+                               QProgressBar, QStackedWidget, QVBoxLayout, QWidget)
 
 from . import theme as T
 from .robot import Odometry, RobotGeometry, transform
-from .ui_common import Kpi, Note, button, card, dist_color, faint, icon_button, legend, scrollable, style_plot
+from .ui_common import (Kpi, Note, Segmented, button, card, dist_color, faint, icon_button, legend,
+                        scrollable, style_plot)
+from .ui_radar import RadarView
 from .ui_common import b as bold
 
 HC_SR04_HALF_ANGLE = math.radians(15)
@@ -75,9 +78,19 @@ class RobotTab(QWidget):
         lv.setSpacing(12)
         top = QHBoxLayout()
         top.setSpacing(6)
+        self.view_seg = Segmented(["Mapa", "Radar"], [
+            "Mapa: la pista y el recorrido con la odometría",
+            "Radar: el robot fijo al centro con lo que ven los ultrasónicos (para manejar en manual)"])
+        self.view_seg.changed.connect(self.set_view)
+        top.addWidget(self.view_seg)
         self.note = Note("Sin telemetría. El mapa se mueve cuando la STM32 manda líneas TEL.")
         self.note.setMinimumWidth(200)
         top.addWidget(self.note, 1)
+        self.echo_chk = QCheckBox("Ecos")
+        self.echo_chk.setToolTip("Radar: deja los ecos de los últimos segundos; se mueven con la odometría")
+        self.echo_chk.setChecked(True)
+        self.echo_chk.toggled.connect(self._echo_toggled)
+        top.addWidget(self.echo_chk)
         self.follow = QCheckBox("Seguir")
         self.follow.setChecked(True)
         top.addWidget(self.follow)
@@ -113,9 +126,16 @@ class RobotTab(QWidget):
         self.sensor_pts = pg.ScatterPlotItem(size=7, brush=pg.mkBrush(T.C_U), pen=None)
         self.plot.addItem(self.sensor_pts)
         ml.addWidget(self.pw, 1)
-        lv.addWidget(mapcard, 1)
-        lv.addWidget(faint("Contorno y sensores del robot tomados de AutonomousVehicle.STEP. "
-                           "Rojo = más cerca que «Frenar a», amarillo = más cerca que «Bajar velocidad a»."))
+        radarcard, rl = card()
+        rl.setContentsMargins(8, 8, 8, 8)
+        self.radar = RadarView(self.geom)
+        rl.addWidget(self.radar, 1)
+        self.views = QStackedWidget()
+        self.views.addWidget(mapcard)
+        self.views.addWidget(radarcard)
+        lv.addWidget(self.views, 1)
+        self.hint = faint("")
+        lv.addWidget(self.hint)
         h.addWidget(left, 1)
 
         # --- panel lateral
@@ -162,6 +182,8 @@ class RobotTab(QWidget):
 
         self._tel_times: list[float] = []
         self.draw_robot()
+        v = QSettings("Beatrix", "ControlLink").value("robot_view", 0)
+        self.set_view(int(v) if str(v).isdigit() else 0)
 
     @staticmethod
     def _mini(label: str) -> Kpi:
@@ -173,6 +195,44 @@ class RobotTab(QWidget):
         return k
 
     # ------------------------------------------------ API
+    HINTS = (
+        "Contorno y sensores del robot tomados de AutonomousVehicle.STEP. "
+        "Rojo = más cerca que «Frenar a», amarillo = más cerca que «Bajar velocidad a».",
+        "El robot no se mueve: el mundo gira a su alrededor. Cada cono es un ultrasónico (±15°); "
+        "el obstáculo está en algún punto del arco grueso. Anillos cada 25/50/100/150/200 cm; "
+        "rojo y ámbar punteados = «Frenar a» y «Bajar velocidad a». Rueda del mouse: zoom; doble clic: restablecer.",
+    )
+
+    def set_view(self, i: int) -> None:
+        i = 1 if i else 0
+        self.views.setCurrentIndex(i)
+        self.view_seg.set(i)
+        self.follow.setVisible(i == 0)
+        self.beams_chk.setVisible(i == 0)
+        self.echo_chk.setVisible(i == 1)
+        self.hint.setText(self.HINTS[i])
+        QSettings("Beatrix", "ControlLink").setValue("robot_view", i)
+        if i == 1:
+            self._update_radar()
+
+    def is_radar(self) -> bool:
+        return self.views.currentIndex() == 1
+
+    def _echo_toggled(self, on: bool) -> None:
+        self.radar.show_echoes = on
+        if not on:
+            self.radar.clear_echoes()
+
+    def _dists_by_sensor(self) -> list[float]:
+        order = self.ctx.us_order()  # índice de d1..d4 para FL, FR, L, R (orden de geom.sensors)
+        return [self.dist[order[i]] if order[i] is not None else float("nan")
+                for i in range(len(self.geom.sensors))]
+
+    def _update_radar(self) -> None:
+        pose = (self.odo.x, self.odo.y, self.odo.th) if self._last_tel is not None else None
+        self.radar.update_view(self._dists_by_sensor(), self.ctx.param("d_stop", 25),
+                               self.ctx.param("d_slow", 50), pose)
+
     def set_demo(self, on: bool) -> None:
         self.track_btn.setVisible(on)
         if not on:
@@ -181,6 +241,7 @@ class RobotTab(QWidget):
     def set_geometry(self, geom: RobotGeometry) -> None:
         self.geom = geom
         self.odo.geom = geom
+        self.radar.set_geometry(geom)
         self.draw_robot()
 
     def set_arena(self, walls, start_pose, boxes=None, seed=None) -> None:
@@ -234,6 +295,8 @@ class RobotTab(QWidget):
         self.odo.update(tel.enc_l, tel.enc_r, tel.yaw_deg, t)
         self.dist = list(tel.dist)
         self._last_tel = tel
+        if self.radar.show_echoes:
+            self.radar.add_echoes(self._dists_by_sensor(), (self.odo.x, self.odo.y, self.odo.th))
         self._tel_times.append(now)
         wx, wy, _ = self.world_pose(self.odo.x, self.odo.y, self.odo.th)
         if not self.trail_x or (wx - self.trail_x[-1]) ** 2 + (wy - self.trail_y[-1]) ** 2 > 1e-6:
@@ -274,6 +337,8 @@ class RobotTab(QWidget):
         self.s_hz.set(float(len(self._tel_times)), "{:.0f} Hz")
         self.trail.setData(self.trail_x, self.trail_y)
         self.draw_robot()
+        if self.is_radar():
+            self._update_radar()
 
     def draw_robot(self) -> None:
         x, y, th = self.world_pose(self.odo.x, self.odo.y, self.odo.th)
@@ -309,12 +374,16 @@ class RobotTab(QWidget):
 
     # ------------------------------------------------ acciones
     def center(self) -> None:
+        if self.is_radar():
+            self.radar.reset_zoom()
+            return
         x, y, _ = self.world_pose(self.odo.x, self.odo.y, self.odo.th)
         vr = self.plot.viewRange()
         hw, hh = (vr[0][1] - vr[0][0]) / 2, (vr[1][1] - vr[1][0]) / 2
         self.plot.setRange(xRange=(x - hw, x + hw), yRange=(y - hh, y + hh), padding=0)
 
     def clear_trail(self) -> None:
+        self.radar.clear_echoes()
         self.trail_x.clear()
         self.trail_y.clear()
         self.trail.setData([], [])

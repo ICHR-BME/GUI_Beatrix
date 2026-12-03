@@ -234,6 +234,19 @@ Los dos íconos a la derecha de los botones de reproducción:
 - Íconos: **centrar** en el robot, **borrar el rastro** y **reiniciar odometría** (x = y = θ = 0, y manda `Z` para que la STM32 ponga sus encoders en cero). Reinicia en el punto de inicio, antes de grabar o reproducir.
 - **Nueva pista** (solo en Demo): vuelve a acomodar los obstáculos al azar, como en la pista real, y regresa el robot a la salida. El número de pista aparece en la línea de estado.
 
+### Vista Radar
+
+Arriba a la izquierda eliges **Mapa** o **Radar**. Al pasar a modo **Manual** cambia sola a Radar.
+
+![](img/radar.png)
+
+- El **robot se queda fijo al centro, mirando hacia arriba**; lo que se mueve es lo de alrededor. Es la vista para manejar a mano y para darte una idea de dónde está el robot en la pista real.
+- Cada **cono** es un ultrasónico (el HC-SR04 ve unos ±15°). El **arco grueso** al final es la distancia medida: el obstáculo está en algún punto de ese arco, no necesariamente enfrente del sensor.
+- Un cono **tenue y punteado** con "sin eco" es que ese sensor no regresó nada (fuera de rango o sin dato).
+- **Anillos** a 25, 50, 100, 150 y 200 cm. Los punteados rojo y ámbar son *Frenar a* y *Bajar velocidad a*.
+- **Ecos**: los arcos de los últimos 6 s se quedan como puntos azules que se desvanecen. Se mueven con la odometría, así que al avanzar o girar se van dibujando las paredes y cajas que pasaron por los sensores laterales. Si la odometría está mal (ruedas que patinan, signo de encoder), los ecos se embarran: en ese caso apágalos.
+- Rueda del mouse para acercar; **doble clic** o el ícono de centrar regresa a la vista normal. El borrador limpia los ecos.
+
 > El mapa solo se mueve si el firmware manda la línea `TEL` (ver [sección 13](#13-lo-que-necesita-el-firmware)). En modo Demo también aparecen las paredes y los obstáculos de la pista simulada.
 
 ## 8. Pestaña Pines

@@ -303,3 +303,21 @@ def test_pins_v1_file_migrates_to_current_wiring():
     assert cfg.us_position["US1"] == "FR"
     again = PN.PinConfig.from_json(cfg.to_json())
     assert again.to_json() == cfg.to_json()
+
+
+def test_radar_view_draws_without_errors():
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    from control_gui.robot import RobotGeometry
+    from control_gui.ui_radar import RadarView
+    rv = RadarView(RobotGeometry())
+    rv.add_echoes([40.0, float("nan"), 15.0, 350.0], (0.0, 0.0, 0.0))   # > 3 m no deja eco
+    rv.update_view([40.0, float("nan"), 15.0, 300.0], 25, 50, (0.1, 0.0, 0.2))
+    rv.update_view([float("nan")] * 4, 25, 50, None)          # sin telemetría
+    assert len(rv.echoes) == 10                                # 2 sensores con eco válido x 5 puntos
+    assert rv.labels[1].textItem.toPlainText() == "sin eco"
+    rv.clear_echoes()
+    assert not rv.echoes
+    app.processEvents()

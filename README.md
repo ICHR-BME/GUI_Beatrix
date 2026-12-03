@@ -170,6 +170,8 @@ Para generar el `.exe` local se usa `build_exe.bat`. En cada push a `main`, GitH
 
 ## Versiones
 
+- **v0.5.1**: vista **Radar** en la pestaña Robot: el robot fijo al centro con los conos de los 4 ultrasónicos, distancias y ecos que se acumulan con la odometría. Se activa sola en modo Manual.
+
 - **v0.5**: firmware real en `firmware/cubeide/` (basado en PWM_challenge): protocolo de la GUI, PI de velocidad por rueda en ambos sentidos, encoders TIM1/TIM3, 4 ultrasónicos por EXTI, MPU6050, watchdog y paros por encoder al revés o rueda trabada. La GUI usa r en mm/s, rueda de 102 mm y 1975.5 cuentas/vuelta; nuevos parámetros `kp_l`… `yaw_sign`. CI compila el firmware.
 
 - **v0.4**: modo **Seguir ruta + evasión** (Rutinas y panel Evasión): sigue la rutina por posición, rodea obstáculos y regresa a la ruta, desde la PC o en la STM32 (`nav.c`, comandos `W`, eventos `WS`/`WE`). Regresa la paleta **grafito**. Pruebas del firmware compilado en PC.

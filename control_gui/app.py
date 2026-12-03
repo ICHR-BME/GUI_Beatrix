@@ -843,6 +843,8 @@ class MainWindow(QMainWindow):
         self.send(P.cmd_stop())
         self.send(P.cmd_mode(mode))
         self.last_drive = None
+        if mode == P.MODE_MANUAL and hasattr(self, "robot_tab"):
+            self.robot_tab.set_view(1)          # en manual se maneja mejor con el radar
         if mode == P.MODE_MANUAL:
             self.setFocus()
 
