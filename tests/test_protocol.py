@@ -162,18 +162,15 @@ def test_pins_default_and_errors():
     res = PN.validate(cfg)
     assert res["ENC_R_A"].periph.startswith("TIM1") and res["ENC_L_B"].periph.startswith("TIM3")
     assert res["BT_TX"].periph == "USART3" and res["IMU_SCL"].periph == "I2C1"
-    # US2 ECHO en PA5 (EXTI5, libre porque US1 ECHO pasó a PB6): solo avisa del divisor de 5 V
-    assert PN.summary(res)[0] == 0 and res["US2_ECHO"].periph == "EXTI5"
-    assert res["US2_ECHO"].level == "warn" and "divisor" in res["US2_ECHO"].msg
-    assert "US2_ECHO: PA5 → EXTI5" in PN.generate_header(PN.PinConfig())
+    # Cableado nuevo: US2 usa PC8; PB6 también conserva TIM4_CH1 como entrada de captura.
+    # PC8 también tiene TIM8_CH3; el validador lo reporta, pero el firmware usa EXTI8
+    assert PN.summary(res)[0] == 0 and res["US2_ECHO"].periph in ("EXTI8", "TIM8_CH3 input capture")
+    assert "US2_ECHO: PC8 → EXTI8" in PN.generate_header(PN.PinConfig())
     assert res["US1_ECHO"].periph == "TIM4_CH1 input capture"       # PB6 conserva la captura disponible
     assert res["US3_ECHO"].periph == "EXTI10"                       # TIM2 ya es del PWM
     assert res["MOT_L_PWM"].periph == "TIM2_CH1 PWM" and res["MOT_R_PWM"].periph == "TIM2_CH2 PWM"
-    cfg.get("US1_ECHO").pin = "PB5"                                 # EXTI5 repetido con US2
+    cfg.get("US2_ECHO").pin = "PA5"                                 # ECHO de 5 V no tolerado
     assert PN.validate(cfg)["US2_ECHO"].level == "err"
-    cfg.get("US1_ECHO").pin = "PB6"
-    v4 = {"format": "beatrix-pins", "version": 4, "signals": {"US2_ECHO": "PC8"}}
-    assert PN.PinConfig.from_json(v4).get("US2_ECHO").pin == "PA5"  # migra el PC8 de fábrica
     assert cfg.us_position == {"US1": "FR", "US2": "R", "US3": "FL", "US4": "L"}
     cfg.get("IMU_SCL").pin, cfg.get("IMU_SDA").pin = "PB9", "PB8"   # invertidos
     cfg.get("ENC_L_B").pin = "PA8"                                  # duplicado con ENC_R_A

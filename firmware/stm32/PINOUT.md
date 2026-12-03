@@ -11,7 +11,7 @@ Vistos desde el frente del robot: **1** frontal derecho, **3** frontal izquierdo
 | Sensor | Posición | TRIG | ECHO | ECHO en CubeMX | Notas |
 |---|---|---|---|---|---|
 | US1 | Frontal der. (FR) | D4 · PB5 | D10 · PB6 | GPIO_EXTI6 | PB6 también permite TIM4_CH1; el firmware incluido usa EXTI + TIM5. |
-| US2 | Costado der. (R) | D9 · PC7 | D13 · PA5 ⚠ | GPIO_EXTI5 | **Con divisor de voltaje**, ver abajo. |
+| US2 | Costado der. (R) | D9 · PC7 | CN10-2 · PC8 | GPIO_EXTI8 | Cableado actualizado; PA5 queda libre. |
 | US3 | Frontal izq. (FL) | D5 · PB4 | D6 · PB10 | GPIO_EXTI10 | PB4 es NJTRST: libre con SWD. |
 | US4 | Costado izq. (L) | D2 · PA10 | D3 · PB3 | GPIO_EXTI3 | PB3 es SWO: no actives el trazado SWV. |
 
@@ -19,19 +19,14 @@ TRIG: los cuatro como `GPIO_Output`, pulso de 10 µs. ECHO: `GPIO_EXTIx` en ambo
 
 TIM2 ya no sirve para los ECHO: es el PWM de los motores (abajo), y su contador da la vuelta cada 1 ms.
 
-### ECHO de US2 en D13 (PA5): lleva divisor de voltaje
+### ECHO de US2 en PC8 (CN10 pin 2)
 
-PA5 **no tolera 5 V** (es salida del DAC, tipo TTa) y el HC-SR04 saca el ECHO a 5 V. Conectado directo puede dañar el pin con el tiempo. Pon un divisor:
+Tiene dos problemas a la vez:
 
-```
-ECHO (HC-SR04) ──[ 1 kΩ ]──┬── PA5 (D13)
-                           [ 2 kΩ ]
-                           GND
-```
+1. PA5 **no tolera 5 V** (es salida del DAC, tipo TTa) y el HC-SR04 saca el ECHO a 5 V. Además ahí está el LED verde LD2.
+2. Con el cableado anterior compartía la **línea EXTI5** con PB5, que entonces se usaba como ECHO de US1.
 
-Así llegan ~3.3 V. Sirven también 2.2 kΩ / 3.3 kΩ o 10 kΩ / 20 kΩ. EXTI5 ya está libre porque el ECHO de US1 pasó a PB6 (EXTI6). El LED verde LD2 está en el mismo pin y parpadeará con cada medición; es normal.
-
-Si prefieres no poner divisor, usa PC8 (CN10 pin 2), que sí tolera 5 V.
+El ECHO de US2 se movió a **PC8 = CN10 pin 2** (columna interior, arriba a la derecha). Es tolerante a 5 V y usa EXTI8, que está libre. La pestaña Pines y `beatrix_pins.h` ya reflejan este cambio. Alternativas con el mismo efecto: PC9 (CN10-1), PC2 (CN7-35).
 
 ## Resto
 

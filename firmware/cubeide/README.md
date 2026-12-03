@@ -57,7 +57,7 @@ Después de un error, manda `S` (o cambia de modo) para seguir.
 
 ## Pendientes de hardware
 
-- **ECHO del ultrasónico 2:** el firmware lo lee en **D13 (PA5)**. PA5 no tolera 5 V: pon un divisor 1 kΩ / 2 kΩ entre el ECHO y el pin (ver `firmware/stm32/PINOUT.md`).
+- **ECHO del ultrasónico 2:** el firmware lo lee en **PC8** (CN10 pin 2). Mientras siga en D13/PA5 ese sensor saldrá vacío, y PA5 recibe 5 V que no tolera. PA5 quedó como entrada para no pelear con el sensor.
 - **Magnetómetro:** el firmware solo lo detecta (0x1E, 0x0D o 0x2C) y lo reporta al arrancar; no lo usa.
 - **Reloj:** se quedó en 72 MHz con HSI, como estaba, para no cambiar PWM ni tiempos.
 

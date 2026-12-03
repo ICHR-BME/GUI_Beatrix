@@ -110,7 +110,7 @@ class Signal:
 
 def default_signals() -> list[Signal]:
     # Fotos del robot (dic 2026): 1 y 3 al frente, 2 y 4 en los costados.
-    us = {1: ("PB5", "PB6", "frontal der."), 2: ("PC7", "PA5", "costado der."),
+    us = {1: ("PB5", "PB6", "frontal der."), 2: ("PC7", "PC8", "costado der."),
           3: ("PB4", "PB10", "frontal izq."), 4: ("PA10", "PB3", "costado izq.")}
     s = []
     for i, (trig, echo, where) in us.items():
@@ -142,9 +142,7 @@ V1_DEFAULTS = {"US1_TRIG": "PB3", "US1_ECHO": "PB6", "BT_TX": "PC6", "BT_RX": "P
 V1_US_POSITION = {"US1": "FL", "US2": "FR", "US3": "L", "US4": "R"}
 # Cableado de ultrasónicos antes del cambio de dic. 2026; al cargarlo, actualiza
 # solo estos valores de fábrica y conserva las reasignaciones manuales.
-V3_WIRING_DEFAULTS = {"US1_TRIG": "PB6", "US1_ECHO": "PB5"}
-# v4 (dic. 2026) tenía el ECHO de US2 en PC8; ahora vuelve a PA5 (con divisor de voltaje)
-V4_WIRING_DEFAULTS = {"US2_ECHO": "PC8"}
+V3_WIRING_DEFAULTS = {"US1_TRIG": "PB6", "US1_ECHO": "PB5", "US2_ECHO": "PA5"}
 
 RUNTIME_KINDS = {"trig", "echo", "gpio_out"}  # se pueden reasignar con P,... sin recompilar
 
@@ -159,7 +157,7 @@ class PinConfig:
         return next((s for s in self.signals if s.name == name), None)
 
     def to_json(self) -> dict:
-        return {"format": "beatrix-pins", "version": 5,
+        return {"format": "beatrix-pins", "version": 4,
                 "signals": {s.name: s.pin for s in self.signals},
                 "us_position": self.us_position}
 
@@ -176,8 +174,6 @@ class PinConfig:
                 continue        # valor de fábrica de v1: se cambia por el cableado actual
             if ver < 4 and name in V3_WIRING_DEFAULTS and pin == V3_WIRING_DEFAULTS[name]:
                 continue        # actualiza los pines de ultrasonidos de fábrica
-            if ver < 5 and name in V4_WIRING_DEFAULTS and pin == V4_WIRING_DEFAULTS[name]:
-                continue
             if ver < 3 and not pin and name.startswith("MOT_"):
                 continue        # motores pendientes antes de v3: toma los de PWM_challenge.ioc
             s.pin = pin or ""
@@ -269,8 +265,7 @@ def validate(cfg: PinConfig) -> dict[str, Check]:
             per = f"{ic[0]} input capture" if ic else f"EXTI{p[2:]}"
             add(s.name, "ok", "ECHO sale a 5 V: confirma que el pin sea FT en el datasheet o usa divisor.", per)
             if p in NOT_5V_TOLERANT:
-                add(s.name, "warn", f"{p} no es tolerante a 5 V: pon un divisor en el ECHO "
-                                    "(1 kΩ en serie y 2 kΩ a GND) o se puede dañar el pin.")
+                add(s.name, "err", f"{p} no es tolerante a 5 V y el ECHO es de 5 V.")
         elif k == "pwm":
             tcs = timer_channels(p)
             free = [(t, c) for t, c in tcs if t not in enc_timers and not c.endswith("N")]
