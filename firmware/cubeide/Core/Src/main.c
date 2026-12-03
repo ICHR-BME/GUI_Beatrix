@@ -1034,7 +1034,7 @@ static void MX_GPIO_Init(void)
   GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
   HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
 
-  /*Configure GPIO pin : US2_ECHO_OLD_Pin (PA5: antes ECHO de US2; solo entrada, NO tolera 5 V) */
+  /*Configure GPIO pin : US2_ECHO_OLD_Pin (PC8: antes ECHO de US2; queda como entrada libre) */
   GPIO_InitStruct.Pin = US2_ECHO_OLD_Pin;
   GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
   GPIO_InitStruct.Pull = GPIO_NOPULL;

@@ -76,8 +76,9 @@ void Error_Handler(void);
 #define USART_RX_GPIO_Port GPIOA
 #define IN4_Pin GPIO_PIN_4
 #define IN4_GPIO_Port GPIOA
-#define US2_ECHO_OLD_Pin GPIO_PIN_5
-#define US2_ECHO_OLD_GPIO_Port GPIOA
+#define US2_ECHO_Pin GPIO_PIN_5
+#define US2_ECHO_GPIO_Port GPIOA
+#define US2_ECHO_EXTI_IRQn EXTI9_5_IRQn
 #define ENC_L_A_Pin GPIO_PIN_6
 #define ENC_L_A_GPIO_Port GPIOA
 #define ENC_L_B_Pin GPIO_PIN_7
@@ -89,9 +90,8 @@ void Error_Handler(void);
 #define US3_ECHO_EXTI_IRQn EXTI15_10_IRQn
 #define US2_TRIG_Pin GPIO_PIN_7
 #define US2_TRIG_GPIO_Port GPIOC
-#define US2_ECHO_Pin GPIO_PIN_8
-#define US2_ECHO_GPIO_Port GPIOC
-#define US2_ECHO_EXTI_IRQn EXTI9_5_IRQn
+#define US2_ECHO_OLD_Pin GPIO_PIN_8
+#define US2_ECHO_OLD_GPIO_Port GPIOC
 #define ENC_R_B_Pin GPIO_PIN_8
 #define ENC_R_B_GPIO_Port GPIOA
 #define ENC_R_A_Pin GPIO_PIN_9

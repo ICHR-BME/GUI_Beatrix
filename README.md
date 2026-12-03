@@ -151,7 +151,7 @@ El mapa de pines completo está en [`firmware/stm32/PINOUT.md`](firmware/stm32/P
 **Pendiente:**
 
 - [ ] **Modelo de control** (planta y ecuaciones). El lazo automático de `main_example.c` es un PI de ejemplo.
-- [x] **Pines de ultrasónicos actualizados**: US1 frontal derecho usa TRIG PB5 / ECHO PB6; US2 lateral derecho usa TRIG PC7 / ECHO PC8 (CN10-2). PA5 queda libre porque no tolera los 5 V del ECHO.
+- [x] **Pines de ultrasónicos actualizados**: US1 frontal derecho usa TRIG PB5 / ECHO PB6; US2 lateral derecho usa TRIG PC7 / ECHO PA5 (D13) **con divisor de voltaje** (1 kΩ / 2 kΩ), porque PA5 no tolera los 5 V del ECHO; ver `PINOUT.md`.
 - [ ] Confirmar el magnetómetro: el código de PWM_challenge usa 0x2C (QMC5883P), no 0x1E (HMC5883L).
 - [ ] Confirmar qué encoder es cuál: `PWM_challenge.ioc` pone el derecho en PA6/PA7 y el izquierdo en PA8/PA9, al revés de lo que usa Beatrix.
 - [ ] Modelo del **IMU** (giroscopio + magnetómetro).
