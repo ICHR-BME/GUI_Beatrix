@@ -79,6 +79,10 @@ def friendly_open_error(dev: str, err: Exception) -> str:
     if "permission" in low or "access is denied" in low or "errno 13" in low:
         return (f"Sin permiso para abrir {dev}. Otro programa lo tiene abierto"
                 + (" o tu usuario no está en el grupo dialout (Linux)." if dev.startswith("/dev/tty") else "."))
+    if dev.upper().startswith("COM") and ("filenotfound" in low or "cannot find" in low
+                                          or "semaphore" in low or "no such file" in low):
+        return (f"{dev} no responde. Si es el Bluetooth: el HC-05 está apagado, reiniciándose "
+                "(¿bajó el voltaje al mover los motores?) o lejos. Espera unos segundos y pulsa Conectar.")
     if "no such file" in low or "could not open port" in low or "errno 2" in low:
         return (f"{dev} ya no existe. Pulsa ↻. En Mac, si el HC-05 dejó de aparecer, quítalo en "
                 "Ajustes → Bluetooth (Olvidar) y vuelve a emparejarlo.")
