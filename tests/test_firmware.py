@@ -79,7 +79,8 @@ def test_nav_c_matches_python(tmp_path, seed, route):
     bad = 0
     for (_, (v, w, st, idx)), o in zip(rows, out):
         vc, wc, sc, ic = float(o[0]), float(o[1]), int(o[2]), int(o[3])
-        if sc != st or ic != idx or abs(vc - v) > 2e-3 or abs(wc - w) > 2e-3:
+        # idx ±1: con el robot justo a medio camino entre dos puntos, float32 y float64 desempatan distinto
+        if sc != st or abs(ic - idx) > 1 or abs(vc - v) > 2e-3 or abs(wc - w) > 2e-3:
             bad += 1
     # float32 vs float64: se tolera alguna diferencia justo en un umbral, nada más
     assert bad <= max(2, len(rows) // 200), f"{bad} de {len(rows)} pasos distintos"

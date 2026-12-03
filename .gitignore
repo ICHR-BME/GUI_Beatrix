@@ -6,3 +6,5 @@ dist/
 *.spec
 .pytest_cache/
 *.csv
+firmware/cubeide/build/
+firmware/cubeide/Debug/

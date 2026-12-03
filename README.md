@@ -112,7 +112,9 @@ Texto ASCII, una línea por mensaje, terminada en `\n` (se acepta `\r\n`).
 
 ## Firmware (STM32CubeIDE)
 
-En [`firmware/stm32/`](firmware/stm32):
+**El firmware completo de Beatrix** está en [`firmware/cubeide/`](firmware/cubeide): el proyecto de CubeIDE listo para compilar y cargar (lazo de velocidad por rueda con el PI de PWM_challenge, encoders por hardware, 4 ultrasónicos, giroscopio, watchdog y paros de seguridad). Lee su [README](firmware/cubeide/README.md) antes de cargarlo: hay tres revisiones de 5 minutos con las ruedas en el aire.
+
+Las piezas sueltas, para usarlas en otro proyecto, están en [`firmware/stm32/`](firmware/stm32):
 
 - **`ctrl_link.h` / `ctrl_link.c`**: módulo para copiar en `Core/Inc` y `Core/Src`. Recibe por interrupción, envía sin bloquear (los mensajes cortos esperan en cola), no necesita `printf` con floats, y trae parámetros, pines en caliente, rutina a bordo y telemetría.
 - **`nav.h` / `nav.c`**: seguir ruta + evasión (misma lógica que `control_gui/nav.py`) y odometría. Sin HAL; ~1.6 KB de RAM para la ruta.
@@ -152,6 +154,7 @@ control_gui/
   sim.py          STM32 + robot simulados (modo Demo)   analysis.py  buffer y métricas del escalón
   nav.py          seguir ruta + evasión (= firmware/stm32/nav.c)
   manual/         MANUAL.md + capturas
+firmware/cubeide/ proyecto STM32CubeIDE completo (Beatrix)
 firmware/stm32/   ctrl_link, nav, ejemplo, pines
 tests/            pytest (protocolo, rutinas, pines, odometría, simulador, puerto serie con pty,
                   y el firmware compilado con gcc: nav.c vs nav.py, comandos W)
@@ -166,6 +169,8 @@ python main.py --demo
 Para generar el `.exe` local se usa `build_exe.bat`. En cada push a `main`, GitHub Actions corre las pruebas y compila el `.exe`; al crear un tag `v*` lo publica en Releases.
 
 ## Versiones
+
+- **v0.5**: firmware real en `firmware/cubeide/` (basado en PWM_challenge): protocolo de la GUI, PI de velocidad por rueda en ambos sentidos, encoders TIM1/TIM3, 4 ultrasónicos por EXTI, MPU6050, watchdog y paros por encoder al revés o rueda trabada. La GUI usa r en mm/s, rueda de 102 mm y 1975.5 cuentas/vuelta; nuevos parámetros `kp_l`… `yaw_sign`. CI compila el firmware.
 
 - **v0.4**: modo **Seguir ruta + evasión** (Rutinas y panel Evasión): sigue la rutina por posición, rodea obstáculos y regresa a la ruta, desde la PC o en la STM32 (`nav.c`, comandos `W`, eventos `WS`/`WE`). Regresa la paleta **grafito**. Pruebas del firmware compilado en PC.
 

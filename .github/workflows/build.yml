@@ -20,6 +20,19 @@ jobs:
       - run: pip install -r requirements.txt pytest
       - run: pytest -q
 
+  firmware:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y gcc-arm-none-eabi libnewlib-arm-none-eabi
+      - run: make -C firmware/cubeide -j4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: beatrix-firmware
+          path: |
+            firmware/cubeide/build/beatrix.elf
+            firmware/cubeide/build/beatrix.bin
+
   windows-exe:
     needs: test
     runs-on: windows-latest

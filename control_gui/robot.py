@@ -35,14 +35,14 @@ DEFAULT_SENSORS = [
 
 @dataclass
 class RobotGeometry:
-    wheel_diameter: float = 0.1041      # m
+    wheel_diameter: float = 0.102       # m (medido; el STEP dice 104.1 mm)
     track: float = 0.1971               # m, vía del eje motriz
     wheelbase: float = 0.2021           # m
-    ticks_per_rev: float = 1000.0       # cuentas del encoder por vuelta de RUEDA (x4 si TI1&TI2)
+    ticks_per_rev: float = 1975.5       # cuentas por vuelta de RUEDA: 493.9 por flanco de A medido, x4 en modo encoder
     # Nominales sin carga con 140 RPM: v = 140/60 · π · 0.1041 ≈ 0.76 m/s y
     # ω = v_rueda / (vía/2) ≈ 7.7 rad/s. Con carga y batería real serán menores: mídelos.
-    v_max: float = 0.76                 # m/s cuando v = 1 (para la vista previa de rutinas)
-    w_max: float = 7.7                  # rad/s cuando w = 1
+    v_max: float = 0.75                 # m/s cuando v = 1 (para la vista previa de rutinas)
+    w_max: float = 7.6                  # rad/s cuando w = 1
     # contorno del chasis (x adelante, y izquierda), m
     body_front: float = 0.024
     body_back: float = -0.226

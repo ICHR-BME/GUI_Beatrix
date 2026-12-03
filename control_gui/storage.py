@@ -17,15 +17,36 @@ import time
 from PySide6.QtCore import QSettings, QStandardPaths
 
 DEFAULT_PARAMS = [
-    ["kp", 1.2, "Ganancia proporcional"],
-    ["ki", 2.5, "Ganancia integral"],
-    ["kd", 0.0, "Ganancia derivativa"],
-    ["ts_ms", 10, "Periodo de muestreo del lazo (ms)"],
+    # firmware de Beatrix (Core/Src/main.c): lazo de velocidad de rueda en mm/s
+    ["kp_l", 0.2659, "PI rueda izquierda: Kp (PWM por mm/s)"],
+    ["ki_l", 1.4436, "PI rueda izquierda: Ki"],
+    ["kp_r", 0.3267, "PI rueda derecha: Kp"],
+    ["ki_r", 1.4402, "PI rueda derecha: Ki"],
+    ["auto_max_s", 8, "Automático: se detiene solo tras estos segundos (0 = nunca)"],
+    ["drive_pi", 0, "Manual/rutinas/evasión por velocidad con el PI (1) o PWM directo (0)"],
+    ["vmax_mm", 600, "Con drive_pi = 1: velocidad de rueda para v = 1 (mm/s)"],
+    ["enc_l_sign", -1, "Signo del encoder izquierdo (+1 / −1): al avanzar debe subir"],
+    ["enc_r_sign", -1, "Signo del encoder derecho (+1 / −1)"],
+    ["yaw_sign", 1, "Signo del giroscopio: girar a la izquierda debe subir el ángulo"],
     ["d_stop", 25, "Evasión: distancia para frenar y girar (cm)"],
     ["d_slow", 50, "Evasión: distancia para empezar a bajar velocidad (cm)"],
     ["v_evasion", 0.5, "Evasión: velocidad de crucero (0–1)"],
     ["r_safe", 1, "Rutina en la STM32: esperar si hay obstáculo enfrente (1 = sí, 0 = no)"],
 ]
+
+# parámetros de la plantilla anterior (antes del firmware real) que ya no usa nadie
+OLD_PARAMS = {"kp": 1.2, "ki": 2.5, "kd": 0.0, "ts_ms": 10}
+
+
+def migrate_params(saved: list) -> list:
+    """Quita los de la plantilla vieja si no se tocaron y agrega los nuevos que falten."""
+    out = [p for p in saved if not (p[0] in OLD_PARAMS and float(p[1]) == OLD_PARAMS[p[0]])]
+    names = {p[0] for p in out}
+    for p in DEFAULT_PARAMS:
+        if p[0] not in names:
+            out.append(list(p))
+    order = {p[0]: i for i, p in enumerate(DEFAULT_PARAMS)}
+    return sorted(out, key=lambda p: order.get(p[0], len(order)))
 
 
 def default_data_dir() -> str:

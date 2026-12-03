@@ -44,7 +44,7 @@ class ParamsTab(QWidget):
         self.table.verticalHeader().setVisible(False)
         self.table.verticalHeader().setDefaultSectionSize(30)
         self.table.setAlternatingRowColors(True)
-        for name, val, desc in cfg.get("params", storage.DEFAULT_PARAMS):
+        for name, val, desc in storage.migrate_params(cfg.get("params", storage.DEFAULT_PARAMS)):
             self._add(name, val, desc)
         self.table.itemChanged.connect(lambda *_: self._save())
         pl.addWidget(self.table, 1)

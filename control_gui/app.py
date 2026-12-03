@@ -136,6 +136,9 @@ class MainWindow(QMainWindow):
         if (self.geom.v_max, self.geom.w_max) == (0.5, 3.0):  # defaults de v0.2 (antes de saber los 140 RPM)
             d = RobotGeometry()
             self.geom.v_max, self.geom.w_max = d.v_max, d.w_max
+        if (round(self.geom.wheel_diameter, 4), self.geom.ticks_per_rev) == (0.1041, 1000.0):
+            d = RobotGeometry()                                # defaults previos al firmware real
+            self.geom.wheel_diameter, self.geom.ticks_per_rev = d.wheel_diameter, d.ticks_per_rev
 
         self.link: BaseLink | None = None
         self.buf = DataBuffer()
@@ -375,9 +378,10 @@ class MainWindow(QMainWindow):
         al.setSpacing(8)
         self.ref_spin = QDoubleSpinBox()
         self.ref_spin.setRange(-1e6, 1e6)
-        self.ref_spin.setDecimals(3)
-        self.ref_spin.setValue(1.0)
-        self.ref_spin.setSingleStep(0.1)
+        self.ref_spin.setDecimals(1)
+        self.ref_spin.setValue(200.0)
+        self.ref_spin.setSingleStep(50.0)
+        self.ref_spin.setSuffix(" mm/s")
         self.ref_spin.lineEdit().returnPressed.connect(self.send_reference)
         rr = row(self.ref_spin, button("Enviar", "primary", slot=self.send_reference, ico="send"))
         rw = QWidget()
@@ -386,7 +390,8 @@ class MainWindow(QMainWindow):
         al.addLayout(row(button("r = 0", "", slot=lambda: self.send_reference(0.0)),
                          button("Invertir", "", slot=lambda: self.send_reference(-self.ref_spin.value())),
                          None))
-        al.addWidget(muted("El modelo de control está pendiente: la STM32 decide qué hace con r."))
+        al.addWidget(muted("r = velocidad de las ruedas (un PI por rueda en la STM32). y = velocidad medida, "
+                           "u = PWM (−999…999). Se detiene sola tras auto_max_s segundos."))
         self.mode_pages.append(a)
         lay.addWidget(a)
 

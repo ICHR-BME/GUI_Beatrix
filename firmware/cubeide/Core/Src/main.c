@@ -1,0 +1,1134 @@
+/* USER CODE BEGIN Header */
+/**
+  ******************************************************************************
+  * @file           : main.c
+  * @brief          : Beatrix — firmware para la GUI (github.com/ICHR-BME/GUI_Beatrix)
+  ******************************************************************************
+  * Habla el protocolo de ctrl_link (D, M, R, S, K, Q, W, Z, ?; manda t,r,y,u y TEL).
+  *
+  *   Modo Automático (M,0): lazo de VELOCIDAD de rueda con un PI por lado (mm/s).
+  *       r = referencia en mm/s (botón Enviar de la GUI), y = velocidad promedio medida,
+  *       u = PWM promedio (−999…999). Es el lazo de PWM_challenge, ahora en ambos sentidos
+  *       y con encoders por hardware (4× resolución).
+  *   Modo Manual (M,1): D,v,w con watchdog de 500 ms (si se cae el Bluetooth, frena).
+  *   Modo Evasión (M,2), rutinas (Q,...) y ruta con evasión (W,...) como en main_example.c.
+  *
+  * Seguridad: paro si el PWM se satura sin que la rueda se mueva (encoder al revés o rueda
+  * trabada), y el modo Automático se detiene solo tras `auto_max_s` segundos.
+  * Botón azul (B1): paro.
+  *
+  * Pines: firmware/stm32/PINOUT.md. Todo lo ajustable se cambia desde la GUI con K,<nombre>,<valor>.
+  ******************************************************************************
+  */
+/* USER CODE END Header */
+/* Includes ------------------------------------------------------------------*/
+#include "main.h"
+
+/* Private includes ----------------------------------------------------------*/
+/* USER CODE BEGIN Includes */
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+#include "ctrl_link.h"
+#include "nav.h"
+#include "ssd1306.h"
+#include "ssd1306_fonts.h"
+/* USER CODE END Includes */
+
+/* Private typedef -----------------------------------------------------------*/
+/* USER CODE BEGIN PTD */
+typedef struct {
+    float kp, ki, integral;
+} SpeedPI;
+/* USER CODE END PTD */
+
+/* Private define ------------------------------------------------------------*/
+/* USER CODE BEGIN PD */
+#define TS_MS          10u      /* TIM6: lazo principal a 100 Hz                         */
+#define SPEED_TICKS    5u       /* velocidad y PI cada 5 ticks = 50 ms                   */
+#define TEL_EVERY      10u      /* TEL a 10 Hz                                           */
+#define SEND_EVERY     5u       /* t,r,y,u a 10 Hz (en los ticks sin TEL)                */
+#define US_EVERY       3u       /* un ultrasónico cada 30 ms                            */
+#define PWM_MAX        999.0f   /* ARR de TIM2                                           */
+
+/* Medido en PWM_challenge: 493.87 / 493.69 pulsos por vuelta contando un flanco de A.
+ * Con el encoder por hardware (TI1 y TI2) son 4× más cuentas. Rueda de 102 mm. */
+#define WHEEL_D_MM     102.0f
+#define CPR_L          (4.0f * 493.87f)
+#define CPR_R          (4.0f * 493.69f)
+
+#define MPU6050_ADDR   (0x68u << 1)
+#define OLED_ADDR      (0x3Cu << 1)
+
+/* Cableado: US1 frontal der., US2 costado der., US3 frontal izq., US4 costado izq. */
+#define US_FL 2
+#define US_FR 0
+#define US_L  3
+#define US_R  1
+/* USER CODE END PD */
+
+/* Private macro -------------------------------------------------------------*/
+/* USER CODE BEGIN PM */
+
+/* USER CODE END PM */
+
+/* Private variables ---------------------------------------------------------*/
+I2C_HandleTypeDef hi2c1;
+
+TIM_HandleTypeDef htim1;
+TIM_HandleTypeDef htim2;
+TIM_HandleTypeDef htim3;
+TIM_HandleTypeDef htim5;
+TIM_HandleTypeDef htim6;
+
+UART_HandleTypeDef huart2;
+UART_HandleTypeDef huart3;
+
+/* USER CODE BEGIN PV */
+static volatile uint8_t tick_flag = 0;
+
+/* encoders (cuentas x4, con signo: + = la rueda avanza) */
+static int32_t enc_l = 0, enc_r = 0;
+static float   speed_l = 0.f, speed_r = 0.f;      /* mm/s */
+
+/* PI de velocidad (ganancias de PWM_challenge; se cambian con K,kp_l / ki_l / kp_r / ki_r) */
+static SpeedPI pi_l = {0.2659f, 1.4436f, 0.f};
+static SpeedPI pi_r = {0.3267f, 1.4402f, 0.f};
+static float   pwm_l = 0.f, pwm_r = 0.f;          /* −999…999 */
+static float   tgt_l = 0.f, tgt_r = 0.f;          /* mm/s, lo que persigue el PI */
+static uint8_t use_pi = 0;                        /* 1: este ciclo los motores van por PI */
+static float   ol_l = 0.f, ol_r = 0.f;            /* lazo abierto: −1…1 */
+
+/* señales para la GUI */
+static float y_out = 0.f, u_out = 0.f;
+static uint32_t auto_ms = 0;
+static uint8_t  fault = 0;
+
+/* ultrasónicos (d1..d4 = US1..US4) */
+static float dist_cm[4] = { NAN, NAN, NAN, NAN };
+static const struct { GPIO_TypeDef *tp; uint16_t tn; GPIO_TypeDef *ep; uint16_t en; } US[4] = {
+    { US1_TRIG_GPIO_Port, US1_TRIG_Pin, US1_ECHO_GPIO_Port, US1_ECHO_Pin },
+    { US2_TRIG_GPIO_Port, US2_TRIG_Pin, US2_ECHO_GPIO_Port, US2_ECHO_Pin },
+    { US3_TRIG_GPIO_Port, US3_TRIG_Pin, US3_ECHO_GPIO_Port, US3_ECHO_Pin },
+    { US4_TRIG_GPIO_Port, US4_TRIG_Pin, US4_ECHO_GPIO_Port, US4_ECHO_Pin },
+};
+static volatile uint8_t  us_cur = 3;
+static volatile uint8_t  us_done = 1;
+static volatile uint32_t us_rise = 0;
+
+/* IMU */
+static uint8_t imu_ok = 0;
+static float   gyro_bias = 0.f;
+static float   yaw_deg = NAN;
+
+/* ruta con evasión */
+static Nav_t   nav;
+static Odom_t  odom;
+static uint8_t nav_on = 0;
+/* USER CODE END PV */
+
+/* Private function prototypes -----------------------------------------------*/
+void SystemClock_Config(void);
+static void MX_GPIO_Init(void);
+static void MX_USART2_UART_Init(void);
+static void MX_TIM2_Init(void);
+static void MX_TIM6_Init(void);
+static void MX_I2C1_Init(void);
+static void MX_USART3_UART_Init(void);
+static void MX_TIM1_Init(void);
+static void MX_TIM3_Init(void);
+static void MX_TIM5_Init(void);
+/* USER CODE BEGIN PFP */
+
+/* USER CODE END PFP */
+
+/* Private user code ---------------------------------------------------------*/
+/* USER CODE BEGIN 0 */
+
+/* ------------------------------------------------------------------ motores */
+static void motor_out(float l, float r)               /* PWM en −999…999 */
+{
+    if (l >  PWM_MAX) l =  PWM_MAX;
+    if (l < -PWM_MAX) l = -PWM_MAX;
+    if (r >  PWM_MAX) r =  PWM_MAX;
+    if (r < -PWM_MAX) r = -PWM_MAX;
+    /* L298N: IN1=1/IN2=0 avanza el izquierdo, IN3=1/IN4=0 el derecho (como forward()) */
+    HAL_GPIO_WritePin(IN1_GPIO_Port, IN1_Pin, l >= 0.f ? GPIO_PIN_SET : GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(IN2_GPIO_Port, IN2_Pin, l >= 0.f ? GPIO_PIN_RESET : GPIO_PIN_SET);
+    HAL_GPIO_WritePin(IN3_GPIO_Port, IN3_Pin, r >= 0.f ? GPIO_PIN_SET : GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(IN4_GPIO_Port, IN4_Pin, r >= 0.f ? GPIO_PIN_RESET : GPIO_PIN_SET);
+    __HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_1, (uint32_t)fabsf(l));
+    __HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_2, (uint32_t)fabsf(r));
+    pwm_l = l;
+    pwm_r = r;
+}
+
+static void motors_stop(void)
+{
+    motor_out(0.f, 0.f);
+    pi_l.integral = pi_r.integral = 0.f;
+    tgt_l = tgt_r = 0.f;
+    ol_l = ol_r = 0.f;
+}
+
+/* PI de PWM_challenge, ahora con signo: anti-windup que solo integra si no se satura
+ * o si el error regresa hacia el rango. */
+static float pi_step(SpeedPI *pi, float error, float dt)
+{
+    float p = pi->kp * error;
+    float next = pi->integral + pi->ki * error * dt;
+    float out = p + next;
+    if ((out <= PWM_MAX && out >= -PWM_MAX) || (out > PWM_MAX && error < 0.f) || (out < -PWM_MAX && error > 0.f))
+        pi->integral = next;
+    out = p + pi->integral;
+    if (out >  PWM_MAX) out =  PWM_MAX;
+    if (out < -PWM_MAX) out = -PWM_MAX;
+    return out;
+}
+
+/* Mezcla diferencial: v avance, w giro (w > 0 = izquierda), ambos en [−1, 1]. */
+static void drive_vw(float v, float w)
+{
+    float l = v - w, r = v + w;
+    float m = fmaxf(1.f, fmaxf(fabsf(l), fabsf(r)));
+    l /= m;
+    r /= m;
+    if (CtrlLink_Param("drive_pi", 0.f) > 0.5f) {       /* por velocidad con el PI */
+        const float vmax = CtrlLink_Param("vmax_mm", 600.f);
+        use_pi = 1;
+        tgt_l = l * vmax;
+        tgt_r = r * vmax;
+    } else {                                             /* lazo abierto (por defecto) */
+        use_pi = 0;
+        ol_l = l;
+        ol_r = r;
+    }
+}
+
+/* ------------------------------------------------------------------ encoders */
+static void read_encoders(void)
+{
+    static uint16_t last_l = 0, last_r = 0;
+    uint16_t cl = (uint16_t)__HAL_TIM_GET_COUNTER(&htim3);
+    uint16_t cr = (uint16_t)__HAL_TIM_GET_COUNTER(&htim1);
+    /* Con el encoder por hardware la rueda que avanza cuenta hacia abajo en ambos lados
+     * (deducido de cómo contaba PWM_challenge). Si al avanzar baja en la GUI: K,enc_l_sign,1 */
+    const int32_t sl = CtrlLink_Param("enc_l_sign", -1.f) < 0.f ? -1 : 1;
+    const int32_t sr = CtrlLink_Param("enc_r_sign", -1.f) < 0.f ? -1 : 1;
+    enc_l += sl * (int16_t)(cl - last_l);
+    enc_r += sr * (int16_t)(cr - last_r);
+    last_l = cl;
+    last_r = cr;
+}
+
+static void update_speeds(void)                          /* cada SPEED_TICKS */
+{
+    static int32_t pl = 0, pr = 0;
+    const float dt = (float)(SPEED_TICKS * TS_MS) / 1000.f;
+    speed_l = (float)(enc_l - pl) * (3.14159265f * WHEEL_D_MM / CPR_L) / dt;
+    speed_r = (float)(enc_r - pr) * (3.14159265f * WHEEL_D_MM / CPR_R) / dt;
+    pl = enc_l;
+    pr = enc_r;
+}
+
+/* ------------------------------------------------------------------ ultrasónicos */
+static void us_fire_next(void)
+{
+    if (!us_done) dist_cm[us_cur] = NAN;                 /* el anterior no regresó: fuera de rango */
+    us_cur = (uint8_t)((us_cur + 1u) % 4u);
+    us_done = 0;
+    HAL_GPIO_WritePin(US[us_cur].tp, US[us_cur].tn, GPIO_PIN_SET);
+    uint32_t t0 = __HAL_TIM_GET_COUNTER(&htim5);
+    while (__HAL_TIM_GET_COUNTER(&htim5) - t0 < 12u) { }  /* ≥ 10 µs */
+    HAL_GPIO_WritePin(US[us_cur].tp, US[us_cur].tn, GPIO_PIN_RESET);
+}
+
+static uint8_t front_blocked(void)
+{
+    const float d_stop = CtrlLink_Param("d_stop", 25.f);
+    float fl = dist_cm[US_FL], fr = dist_cm[US_FR];
+    return (!isnan(fl) && fl < d_stop) || (!isnan(fr) && fr < d_stop);
+}
+
+static void dist_flfrlr(float out[4])
+{
+    out[0] = dist_cm[US_FL]; out[1] = dist_cm[US_FR]; out[2] = dist_cm[US_L]; out[3] = dist_cm[US_R];
+}
+
+/* ------------------------------------------------------------------ IMU (MPU6050) */
+static uint8_t i2c_present(uint16_t addr)
+{
+    return HAL_I2C_IsDeviceReady(&hi2c1, addr, 2, 5) == HAL_OK;
+}
+
+static uint8_t gyro_z_dps(float *gz)
+{
+    uint8_t b[2];
+    if (HAL_I2C_Mem_Read(&hi2c1, MPU6050_ADDR, 0x47, 1, b, 2, 3) != HAL_OK) return 0;
+    *gz = (float)(int16_t)((b[0] << 8) | b[1]) / 131.0f;   /* ±250 °/s */
+    return 1;
+}
+
+static void imu_init(void)
+{
+    uint8_t d;
+    imu_ok = 0;
+    if (!i2c_present(MPU6050_ADDR)) return;
+    d = 0x00; HAL_I2C_Mem_Write(&hi2c1, MPU6050_ADDR, 0x6B, 1, &d, 1, 5);   /* despierta */
+    d = 0x03; HAL_I2C_Mem_Write(&hi2c1, MPU6050_ADDR, 0x1A, 1, &d, 1, 5);   /* DLPF 44 Hz */
+    d = 0x00; HAL_I2C_Mem_Write(&hi2c1, MPU6050_ADDR, 0x1B, 1, &d, 1, 5);   /* ±250 °/s */
+    HAL_Delay(50);
+    /* bias: el robot debe estar quieto ~1 s al encender */
+    float sum = 0.f, g;
+    int n = 0;
+    for (int i = 0; i < 200; i++) {
+        if (gyro_z_dps(&g)) { sum += g; n++; }
+        HAL_Delay(5);
+    }
+    if (n < 150) return;
+    gyro_bias = sum / (float)n;
+    yaw_deg = 0.f;
+    imu_ok = 1;
+}
+
+static void imu_update(void)
+{
+    static uint8_t fails = 0;
+    float g;
+    if (!imu_ok) return;
+    if (gyro_z_dps(&g)) {
+        fails = 0;
+        const float sgn = CtrlLink_Param("yaw_sign", 1.f) < 0.f ? -1.f : 1.f;
+        float rate = g - gyro_bias;
+        if (fabsf(rate) < 0.3f) rate = 0.f;               /* zona muerta contra la deriva */
+        yaw_deg += sgn * rate * (TS_MS / 1000.f);
+    } else if (++fails > 20) {
+        imu_ok = 0;                                        /* se desconectó: deja de mandar yaw */
+        yaw_deg = NAN;
+        CtrlLink_Print("ERR IMU sin respuesta: yaw desactivado");
+    }
+}
+
+/* ------------------------------------------------------------------ modos */
+static void avoid_step(float *v, float *w)
+{
+    static int32_t turn_ms = 0;
+    static float dir = 1.f;
+    const float d_stop = CtrlLink_Param("d_stop", 25.f);
+    const float d_slow = CtrlLink_Param("d_slow", 50.f);
+    const float vmax   = CtrlLink_Param("v_evasion", 0.5f);
+    float fl = dist_cm[US_FL], fr = dist_cm[US_FR], l = dist_cm[US_L], r = dist_cm[US_R];
+    float front = fminf(isnan(fl) ? 400.f : fl, isnan(fr) ? 400.f : fr);
+    if (turn_ms > 0) { turn_ms -= (int32_t)TS_MS; *v = 0.f; *w = 0.8f * dir; return; }
+    if (front < d_stop) {
+        dir = ((isnan(l) ? 0.f : l) + (isnan(fl) ? 400.f : fl) > (isnan(r) ? 0.f : r) + (isnan(fr) ? 400.f : fr)) ? 1.f : -1.f;
+        turn_ms = 400;
+        *v = 0.f; *w = 0.8f * dir;
+        return;
+    }
+    *v = front > d_slow ? vmax : vmax * (front - d_stop) / (d_slow - d_stop);
+    *w = (!isnan(l) && l < 0.8f * d_stop) ? -0.3f : ((!isnan(r) && r < 0.8f * d_stop) ? 0.3f : 0.f);
+}
+
+static uint8_t nav_step(float *v, float *w)
+{
+    float vc;
+    if (CtrlLink_PathTakeAbort()) nav_on = 0;
+    if (CtrlLink_PathTakeStart(&vc)) {
+        NavParams_t p;
+        uint16_t n;
+        const float (*wp)[2] = CtrlLink_Path(&n);
+        Nav_DefaultParams(&p);
+        p.v_cruise = vc;
+        p.d_stop = CtrlLink_Param("d_stop", 25.f);
+        p.d_slow = CtrlLink_Param("d_slow", 50.f);
+        Nav_Init(&nav, wp, n, CtrlLink_Param("v_max", 0.75f), CtrlLink_Param("w_max", 7.6f), &p);
+        Odom_Reset(&odom);
+        nav_on = 1;
+    }
+    if (!nav_on) return 0;
+    Odom_Update(&odom, enc_l, enc_r, yaw_deg,
+                CtrlLink_Param("mm_tick", 3.14159265f * WHEEL_D_MM / CPR_L) / 1000.f,
+                CtrlLink_Param("track_mm", 197.1f) / 1000.f);
+    static NavState_t last = NAV_FOLLOW;
+    static uint16_t last_idx = 0xFFFF, k = 0;
+    float d[4];
+    dist_flfrlr(d);
+    NavState_t st = Nav_Step(&nav, odom.x, odom.y, odom.th, d, TS_MS / 1000.f, v, w);
+    k++;
+    if (st != last || (nav.idx != last_idx && k >= 20)) {
+        CtrlLink_PathStatus(nav.idx, Nav_StateCode(st));
+        last = st; last_idx = nav.idx; k = 0;
+    }
+    if (st == NAV_DONE || st == NAV_BLOCKED) {
+        CtrlLink_PathEnd(st == NAV_DONE);
+        nav_on = 0;
+        *v = *w = 0.f;
+    }
+    return 1;
+}
+
+static void set_fault(const char *msg)
+{
+    fault = 1;
+    motors_stop();
+    ctrl.ref = 0.f;
+    CtrlLink_Print(msg);
+}
+
+/* Paro si un PWM grande no mueve la rueda (encoder al revés, rueda trabada o motor suelto). */
+static void runaway_check(void)
+{
+    static uint16_t bad_l = 0, bad_r = 0;
+    const uint16_t lim = (uint16_t)(1000u / (SPEED_TICKS * TS_MS));     /* ~1 s */
+    /* velocidad en el sentido en que empuja el PWM */
+    const float fwd_l = pwm_l >= 0.f ? speed_l : -speed_l;
+    const float fwd_r = pwm_r >= 0.f ? speed_r : -speed_r;
+    bad_l = (fabsf(pwm_l) > 900.f && fwd_l < 30.f) ? (uint16_t)(bad_l + 1u) : 0u;
+    bad_r = (fabsf(pwm_r) > 900.f && fwd_r < 30.f) ? (uint16_t)(bad_r + 1u) : 0u;
+    /* la rueda va claramente al revés de lo que pide el PWM: signo del encoder mal (0.25 s) */
+    static uint8_t rev_l = 0, rev_r = 0;
+    rev_l = (fabsf(pwm_l) > 250.f && fwd_l < -80.f) ? (uint8_t)(rev_l + 1u) : 0u;
+    rev_r = (fabsf(pwm_r) > 250.f && fwd_r < -80.f) ? (uint8_t)(rev_r + 1u) : 0u;
+    if (rev_l >= 5u || rev_r >= 5u) {
+        const uint8_t left = rev_l >= 5u;
+        rev_l = rev_r = 0;
+        bad_l = bad_r = 0;
+        set_fault(left ? "ERR encoder izq. al reves (cuenta contra el PWM). Cambia K,enc_l_sign y manda S"
+                       : "ERR encoder der. al reves (cuenta contra el PWM). Cambia K,enc_r_sign y manda S");
+        return;
+    }
+    if (bad_l > lim) {
+        bad_l = bad_r = 0;
+        set_fault("ERR rueda izq.: PWM al tope y no avanza. Revisa enc_l_sign o la rueda. Manda S");
+    } else if (bad_r > lim) {
+        bad_l = bad_r = 0;
+        set_fault("ERR rueda der.: PWM al tope y no avanza. Revisa enc_r_sign o la rueda. Manda S");
+    }
+}
+
+static void control_step(uint32_t k)
+{
+    read_encoders();
+    imu_update();
+    if (ctrl.zero) {
+        ctrl.zero = 0;
+        enc_l = enc_r = 0;
+        Odom_Reset(&odom);
+        if (imu_ok) yaw_deg = 0.f;
+    }
+
+    float v = 0.f, w = 0.f;
+    uint8_t auto_pi = 0;
+    static uint8_t last_mode = 0xFF;
+    if (ctrl.mode != last_mode) {                         /* cambio de modo: todo en cero */
+        last_mode = ctrl.mode;
+        ctrl.ref = 0.f;                                   /* no arrancar con una r vieja */
+        fault = 0;
+        auto_ms = 0;
+        motors_stop();
+    }
+
+    if (ctrl.stop) {                                      /* "S", paro de emergencia o B1 */
+        ctrl.stop = 0;
+        ctrl.ref = 0.f;
+        fault = 0;
+        motors_stop();
+    } else if (fault) {
+        /* quieto hasta S o cambio de modo */
+    } else if (nav_step(&v, &w)) {
+        drive_vw(v, w);
+    } else if (CtrlLink_RoutineRunning() && CtrlLink_Param("r_safe", 1.f) > 0.5f && front_blocked()) {
+        CtrlLink_RoutineUpdate(0, &v, &w);                /* espera sin avanzar el tiempo */
+        drive_vw(0.f, 0.f);
+    } else if (CtrlLink_RoutineUpdate(TS_MS, &v, &w)) {
+        drive_vw(v, w);
+    } else if (ctrl.mode == CTRL_MODE_MANUAL) {
+        drive_vw(CtrlLink_ManualV(), CtrlLink_ManualW()); /* watchdog de 500 ms */
+    } else if (ctrl.mode == CTRL_MODE_AVOID) {
+        avoid_step(&v, &w);
+        drive_vw(v, w);
+    } else {                                              /* AUTOMÁTICO: velocidad de rueda */
+        const float maxs = CtrlLink_Param("auto_max_s", 8.f);
+        float ref = ctrl.ref;
+        if (ref != 0.f) {
+            auto_ms += TS_MS;
+            if (maxs > 0.f && auto_ms > (uint32_t)(maxs * 1000.f)) {
+                ctrl.ref = 0.f;
+                ref = 0.f;
+                CtrlLink_Print("Automatico: se acabo el tiempo (auto_max_s). r = 0");
+            }
+        } else {
+            auto_ms = 0;
+        }
+        auto_pi = 1;
+        use_pi = 1;
+        tgt_l = tgt_r = ref;
+    }
+
+    /* velocidades y PI a 20 Hz */
+    if (k % SPEED_TICKS == 0) {
+        update_speeds();
+        pi_l.kp = CtrlLink_Param("kp_l", 0.2659f);
+        pi_l.ki = CtrlLink_Param("ki_l", 1.4436f);
+        pi_r.kp = CtrlLink_Param("kp_r", 0.3267f);
+        pi_r.ki = CtrlLink_Param("ki_r", 1.4402f);
+        if (!fault && use_pi) {
+            const float dt = (float)(SPEED_TICKS * TS_MS) / 1000.f;
+            if (tgt_l == 0.f && tgt_r == 0.f) {
+                motors_stop();
+            } else {
+                motor_out(pi_step(&pi_l, tgt_l - speed_l, dt), pi_step(&pi_r, tgt_r - speed_r, dt));
+                runaway_check();
+            }
+        }
+        y_out = 0.5f * (speed_l + speed_r);
+        u_out = 0.5f * (pwm_l + pwm_r);
+    }
+    if (!fault && !use_pi) {
+        pi_l.integral = pi_r.integral = 0.f;
+        motor_out(ol_l * PWM_MAX, ol_r * PWM_MAX);
+        if (!auto_pi) u_out = 0.5f * (pwm_l + pwm_r);
+    }
+}
+
+static void oled_splash(void)
+{
+    if (!i2c_present(OLED_ADDR)) return;
+    ssd1306_Init();
+    ssd1306_Fill(Black);
+    ssd1306_SetCursor(0, 0);
+    ssd1306_WriteString("Beatrix", Font_11x18, White);
+    ssd1306_SetCursor(0, 24);
+    ssd1306_WriteString("BT USART3 9600", Font_7x10, White);
+    ssd1306_SetCursor(0, 38);
+    ssd1306_WriteString(imu_ok ? "IMU ok" : "IMU no", Font_7x10, White);
+    ssd1306_UpdateScreen();
+}
+
+static void boot_report(void)
+{
+    static const uint8_t mags[3] = { 0x1E, 0x0D, 0x2C };
+    static const char *names[3] = { "HMC5883L 0x1E", "QMC5883L 0x0D", "QMC5883P 0x2C" };
+    char buf[96];
+    const char *mag = "ninguno";
+    for (int i = 0; i < 3; i++)
+        if (i2c_present((uint16_t)(mags[i] << 1))) { mag = names[i]; break; }
+    snprintf(buf, sizeof buf, "Beatrix fw lista. IMU %s, magnetometro %s, OLED %s. r en mm/s",
+             imu_ok ? "ok" : "NO", mag, i2c_present(OLED_ADDR) ? "ok" : "no");
+    CtrlLink_Print(buf);
+}
+/* USER CODE END 0 */
+
+/**
+  * @brief  The application entry point.
+  * @retval int
+  */
+int main(void)
+{
+
+  /* USER CODE BEGIN 1 */
+
+  /* USER CODE END 1 */
+
+  /* MCU Configuration--------------------------------------------------------*/
+
+  /* Reset of all peripherals, Initializes the Flash interface and the Systick. */
+  HAL_Init();
+
+  /* USER CODE BEGIN Init */
+
+  /* USER CODE END Init */
+
+  /* Configure the system clock */
+  SystemClock_Config();
+
+  /* USER CODE BEGIN SysInit */
+
+  /* USER CODE END SysInit */
+
+  /* Initialize all configured peripherals */
+  MX_GPIO_Init();
+  MX_USART2_UART_Init();
+  MX_TIM2_Init();
+  MX_TIM6_Init();
+  MX_I2C1_Init();
+  MX_USART3_UART_Init();
+  MX_TIM1_Init();
+  MX_TIM3_Init();
+  MX_TIM5_Init();
+  /* USER CODE BEGIN 2 */
+  HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_1);
+  HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_2);
+  motors_stop();
+  HAL_TIM_Encoder_Start(&htim1, TIM_CHANNEL_ALL);
+  HAL_TIM_Encoder_Start(&htim3, TIM_CHANNEL_ALL);
+  HAL_TIM_Base_Start(&htim5);
+  imu_init();                       /* ~1 s: el robot debe estar quieto */
+  oled_splash();
+  CtrlLink_Init(&huart3, 0.0f);     /* r inicial = 0 mm/s */
+  ctrl.mode = CTRL_MODE_MANUAL;     /* arranca quieto, en manual */
+  boot_report();
+  HAL_TIM_Base_Start_IT(&htim6);
+  /* USER CODE END 2 */
+
+  /* Infinite loop */
+  /* USER CODE BEGIN WHILE */
+  uint32_t k = 0;
+  while (1)
+  {
+    CtrlLink_Poll();
+    if (tick_flag) {
+      tick_flag = 0;
+      k++;
+      control_step(k);
+      if (k % US_EVERY == 0) us_fire_next();
+      if (k % TEL_EVERY == 0)
+        CtrlLink_SendTelemetry(enc_l, enc_r, yaw_deg, dist_cm[0], dist_cm[1], dist_cm[2], dist_cm[3]);
+      else if (k % SEND_EVERY == 0)
+        CtrlLink_Send(ctrl.mode == CTRL_MODE_AUTO ? ctrl.ref : NAN, y_out, u_out);
+    }
+    /* USER CODE END WHILE */
+
+    /* USER CODE BEGIN 3 */
+  }
+  /* USER CODE END 3 */
+}
+
+/**
+  * @brief System Clock Configuration
+  * @retval None
+  */
+void SystemClock_Config(void)
+{
+  RCC_OscInitTypeDef RCC_OscInitStruct = {0};
+  RCC_ClkInitTypeDef RCC_ClkInitStruct = {0};
+
+  /** Configure the main internal regulator output voltage
+  */
+  __HAL_RCC_PWR_CLK_ENABLE();
+  __HAL_PWR_VOLTAGESCALING_CONFIG(PWR_REGULATOR_VOLTAGE_SCALE3);
+
+  /** Initializes the RCC Oscillators according to the specified parameters
+  * in the RCC_OscInitTypeDef structure.
+  */
+  RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSI;
+  RCC_OscInitStruct.HSIState = RCC_HSI_ON;
+  RCC_OscInitStruct.HSICalibrationValue = RCC_HSICALIBRATION_DEFAULT;
+  RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
+  RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSI;
+  RCC_OscInitStruct.PLL.PLLM = 8;
+  RCC_OscInitStruct.PLL.PLLN = 72;
+  RCC_OscInitStruct.PLL.PLLP = RCC_PLLP_DIV2;
+  RCC_OscInitStruct.PLL.PLLQ = 2;
+  RCC_OscInitStruct.PLL.PLLR = 2;
+  if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
+  {
+    Error_Handler();
+  }
+
+  /** Initializes the CPU, AHB and APB buses clocks
+  */
+  RCC_ClkInitStruct.ClockType = RCC_CLOCKTYPE_HCLK|RCC_CLOCKTYPE_SYSCLK
+                              |RCC_CLOCKTYPE_PCLK1|RCC_CLOCKTYPE_PCLK2;
+  RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;
+  RCC_ClkInitStruct.AHBCLKDivider = RCC_SYSCLK_DIV1;
+  RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV2;
+  RCC_ClkInitStruct.APB2CLKDivider = RCC_HCLK_DIV1;
+
+  if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_2) != HAL_OK)
+  {
+    Error_Handler();
+  }
+}
+
+/**
+  * @brief I2C1 Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_I2C1_Init(void)
+{
+
+  /* USER CODE BEGIN I2C1_Init 0 */
+
+  /* USER CODE END I2C1_Init 0 */
+
+  /* USER CODE BEGIN I2C1_Init 1 */
+
+  /* USER CODE END I2C1_Init 1 */
+  hi2c1.Instance = I2C1;
+  hi2c1.Init.ClockSpeed = 100000;
+  hi2c1.Init.DutyCycle = I2C_DUTYCYCLE_2;
+  hi2c1.Init.OwnAddress1 = 0;
+  hi2c1.Init.AddressingMode = I2C_ADDRESSINGMODE_7BIT;
+  hi2c1.Init.DualAddressMode = I2C_DUALADDRESS_DISABLE;
+  hi2c1.Init.OwnAddress2 = 0;
+  hi2c1.Init.GeneralCallMode = I2C_GENERALCALL_DISABLE;
+  hi2c1.Init.NoStretchMode = I2C_NOSTRETCH_DISABLE;
+  if (HAL_I2C_Init(&hi2c1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN I2C1_Init 2 */
+
+  /* USER CODE END I2C1_Init 2 */
+
+}
+
+/**
+  * @brief TIM1 Initialization Function (encoder derecho, PA8/PA9)
+  * @param None
+  * @retval None
+  */
+static void MX_TIM1_Init(void)
+{
+
+  /* USER CODE BEGIN TIM1_Init 0 */
+
+  /* USER CODE END TIM1_Init 0 */
+
+  TIM_Encoder_InitTypeDef sConfig = {0};
+  TIM_MasterConfigTypeDef sMasterConfig = {0};
+
+  /* USER CODE BEGIN TIM1_Init 1 */
+
+  /* USER CODE END TIM1_Init 1 */
+  htim1.Instance = TIM1;
+  htim1.Init.Prescaler = 0;
+  htim1.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim1.Init.Period = 65535;
+  htim1.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim1.Init.RepetitionCounter = 0;
+  htim1.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  sConfig.EncoderMode = TIM_ENCODERMODE_TI12;
+  sConfig.IC1Polarity = TIM_ICPOLARITY_RISING;
+  sConfig.IC1Selection = TIM_ICSELECTION_DIRECTTI;
+  sConfig.IC1Prescaler = TIM_ICPSC_DIV1;
+  sConfig.IC1Filter = 6;
+  sConfig.IC2Polarity = TIM_ICPOLARITY_RISING;
+  sConfig.IC2Selection = TIM_ICSELECTION_DIRECTTI;
+  sConfig.IC2Prescaler = TIM_ICPSC_DIV1;
+  sConfig.IC2Filter = 6;
+  if (HAL_TIM_Encoder_Init(&htim1, &sConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
+  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
+  if (HAL_TIMEx_MasterConfigSynchronization(&htim1, &sMasterConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN TIM1_Init 2 */
+
+  /* USER CODE END TIM1_Init 2 */
+
+}
+
+/**
+  * @brief TIM2 Initialization Function (PWM motores, 1 kHz)
+  * @param None
+  * @retval None
+  */
+static void MX_TIM2_Init(void)
+{
+
+  /* USER CODE BEGIN TIM2_Init 0 */
+
+  /* USER CODE END TIM2_Init 0 */
+
+  TIM_ClockConfigTypeDef sClockSourceConfig = {0};
+  TIM_MasterConfigTypeDef sMasterConfig = {0};
+  TIM_OC_InitTypeDef sConfigOC = {0};
+
+  /* USER CODE BEGIN TIM2_Init 1 */
+
+  /* USER CODE END TIM2_Init 1 */
+  htim2.Instance = TIM2;
+  htim2.Init.Prescaler = 71;
+  htim2.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim2.Init.Period = 999;
+  htim2.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim2.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  if (HAL_TIM_Base_Init(&htim2) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sClockSourceConfig.ClockSource = TIM_CLOCKSOURCE_INTERNAL;
+  if (HAL_TIM_ConfigClockSource(&htim2, &sClockSourceConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_TIM_PWM_Init(&htim2) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
+  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
+  if (HAL_TIMEx_MasterConfigSynchronization(&htim2, &sMasterConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sConfigOC.OCMode = TIM_OCMODE_PWM1;
+  sConfigOC.Pulse = 0;
+  sConfigOC.OCPolarity = TIM_OCPOLARITY_HIGH;
+  sConfigOC.OCFastMode = TIM_OCFAST_DISABLE;
+  if (HAL_TIM_PWM_ConfigChannel(&htim2, &sConfigOC, TIM_CHANNEL_1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  if (HAL_TIM_PWM_ConfigChannel(&htim2, &sConfigOC, TIM_CHANNEL_2) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN TIM2_Init 2 */
+
+  /* USER CODE END TIM2_Init 2 */
+  HAL_TIM_MspPostInit(&htim2);
+
+}
+
+/**
+  * @brief TIM3 Initialization Function (encoder izquierdo, PA6/PA7)
+  * @param None
+  * @retval None
+  */
+static void MX_TIM3_Init(void)
+{
+
+  /* USER CODE BEGIN TIM3_Init 0 */
+
+  /* USER CODE END TIM3_Init 0 */
+
+  TIM_Encoder_InitTypeDef sConfig = {0};
+  TIM_MasterConfigTypeDef sMasterConfig = {0};
+
+  /* USER CODE BEGIN TIM3_Init 1 */
+
+  /* USER CODE END TIM3_Init 1 */
+  htim3.Instance = TIM3;
+  htim3.Init.Prescaler = 0;
+  htim3.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim3.Init.Period = 65535;
+  htim3.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim3.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  sConfig.EncoderMode = TIM_ENCODERMODE_TI12;
+  sConfig.IC1Polarity = TIM_ICPOLARITY_RISING;
+  sConfig.IC1Selection = TIM_ICSELECTION_DIRECTTI;
+  sConfig.IC1Prescaler = TIM_ICPSC_DIV1;
+  sConfig.IC1Filter = 6;
+  sConfig.IC2Polarity = TIM_ICPOLARITY_RISING;
+  sConfig.IC2Selection = TIM_ICSELECTION_DIRECTTI;
+  sConfig.IC2Prescaler = TIM_ICPSC_DIV1;
+  sConfig.IC2Filter = 6;
+  if (HAL_TIM_Encoder_Init(&htim3, &sConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
+  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
+  if (HAL_TIMEx_MasterConfigSynchronization(&htim3, &sMasterConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN TIM3_Init 2 */
+
+  /* USER CODE END TIM3_Init 2 */
+
+}
+
+/**
+  * @brief TIM5 Initialization Function (reloj libre de 1 µs para los ECHO)
+  * @param None
+  * @retval None
+  */
+static void MX_TIM5_Init(void)
+{
+
+  /* USER CODE BEGIN TIM5_Init 0 */
+
+  /* USER CODE END TIM5_Init 0 */
+
+  TIM_ClockConfigTypeDef sClockSourceConfig = {0};
+  TIM_MasterConfigTypeDef sMasterConfig = {0};
+
+  /* USER CODE BEGIN TIM5_Init 1 */
+
+  /* USER CODE END TIM5_Init 1 */
+  htim5.Instance = TIM5;
+  htim5.Init.Prescaler = 71;
+  htim5.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim5.Init.Period = 4294967295;
+  htim5.Init.ClockDivision = TIM_CLOCKDIVISION_DIV1;
+  htim5.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  if (HAL_TIM_Base_Init(&htim5) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sClockSourceConfig.ClockSource = TIM_CLOCKSOURCE_INTERNAL;
+  if (HAL_TIM_ConfigClockSource(&htim5, &sClockSourceConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
+  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
+  if (HAL_TIMEx_MasterConfigSynchronization(&htim5, &sMasterConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN TIM5_Init 2 */
+
+  /* USER CODE END TIM5_Init 2 */
+
+}
+
+/**
+  * @brief TIM6 Initialization Function (tick de 10 ms)
+  * @param None
+  * @retval None
+  */
+static void MX_TIM6_Init(void)
+{
+
+  /* USER CODE BEGIN TIM6_Init 0 */
+
+  /* USER CODE END TIM6_Init 0 */
+
+  TIM_MasterConfigTypeDef sMasterConfig = {0};
+
+  /* USER CODE BEGIN TIM6_Init 1 */
+
+  /* USER CODE END TIM6_Init 1 */
+  htim6.Instance = TIM6;
+  htim6.Init.Prescaler = 7199;
+  htim6.Init.CounterMode = TIM_COUNTERMODE_UP;
+  htim6.Init.Period = 99;
+  htim6.Init.AutoReloadPreload = TIM_AUTORELOAD_PRELOAD_DISABLE;
+  if (HAL_TIM_Base_Init(&htim6) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sMasterConfig.MasterOutputTrigger = TIM_TRGO_RESET;
+  sMasterConfig.MasterSlaveMode = TIM_MASTERSLAVEMODE_DISABLE;
+  if (HAL_TIMEx_MasterConfigSynchronization(&htim6, &sMasterConfig) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN TIM6_Init 2 */
+
+  /* USER CODE END TIM6_Init 2 */
+
+}
+
+/**
+  * @brief USART2 Initialization Function (ST-Link, sin uso)
+  * @param None
+  * @retval None
+  */
+static void MX_USART2_UART_Init(void)
+{
+
+  /* USER CODE BEGIN USART2_Init 0 */
+
+  /* USER CODE END USART2_Init 0 */
+
+  /* USER CODE BEGIN USART2_Init 1 */
+
+  /* USER CODE END USART2_Init 1 */
+  huart2.Instance = USART2;
+  huart2.Init.BaudRate = 9600;
+  huart2.Init.WordLength = UART_WORDLENGTH_8B;
+  huart2.Init.StopBits = UART_STOPBITS_1;
+  huart2.Init.Parity = UART_PARITY_NONE;
+  huart2.Init.Mode = UART_MODE_TX_RX;
+  huart2.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+  huart2.Init.OverSampling = UART_OVERSAMPLING_16;
+  if (HAL_UART_Init(&huart2) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN USART2_Init 2 */
+
+  /* USER CODE END USART2_Init 2 */
+
+}
+
+/**
+  * @brief USART3 Initialization Function (HC-05)
+  * @param None
+  * @retval None
+  */
+static void MX_USART3_UART_Init(void)
+{
+
+  /* USER CODE BEGIN USART3_Init 0 */
+
+  /* USER CODE END USART3_Init 0 */
+
+  /* USER CODE BEGIN USART3_Init 1 */
+
+  /* USER CODE END USART3_Init 1 */
+  huart3.Instance = USART3;
+  huart3.Init.BaudRate = 9600;
+  huart3.Init.WordLength = UART_WORDLENGTH_8B;
+  huart3.Init.StopBits = UART_STOPBITS_1;
+  huart3.Init.Parity = UART_PARITY_NONE;
+  huart3.Init.Mode = UART_MODE_TX_RX;
+  huart3.Init.HwFlowCtl = UART_HWCONTROL_NONE;
+  huart3.Init.OverSampling = UART_OVERSAMPLING_16;
+  if (HAL_UART_Init(&huart3) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  /* USER CODE BEGIN USART3_Init 2 */
+
+  /* USER CODE END USART3_Init 2 */
+
+}
+
+/**
+  * @brief GPIO Initialization Function
+  * @param None
+  * @retval None
+  */
+static void MX_GPIO_Init(void)
+{
+  GPIO_InitTypeDef GPIO_InitStruct = {0};
+/* USER CODE BEGIN MX_GPIO_Init_1 */
+/* USER CODE END MX_GPIO_Init_1 */
+
+  /* GPIO Ports Clock Enable */
+  __HAL_RCC_GPIOC_CLK_ENABLE();
+  __HAL_RCC_GPIOH_CLK_ENABLE();
+  __HAL_RCC_GPIOA_CLK_ENABLE();
+  __HAL_RCC_GPIOB_CLK_ENABLE();
+
+  /*Configure GPIO pin Output Level */
+  HAL_GPIO_WritePin(GPIOC, IN3_Pin|IN2_Pin|US2_TRIG_Pin, GPIO_PIN_RESET);
+
+  /*Configure GPIO pin Output Level */
+  HAL_GPIO_WritePin(GPIOA, IN4_Pin|US4_TRIG_Pin, GPIO_PIN_RESET);
+
+  /*Configure GPIO pin Output Level */
+  HAL_GPIO_WritePin(GPIOB, IN1_Pin|US3_TRIG_Pin|US1_TRIG_Pin, GPIO_PIN_RESET);
+
+  /*Configure GPIO pin : B1_Pin */
+  GPIO_InitStruct.Pin = B1_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_IT_FALLING;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  HAL_GPIO_Init(B1_GPIO_Port, &GPIO_InitStruct);
+
+  /*Configure GPIO pins : IN3_Pin IN2_Pin US2_TRIG_Pin */
+  GPIO_InitStruct.Pin = IN3_Pin|IN2_Pin|US2_TRIG_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(GPIOC, &GPIO_InitStruct);
+
+  /*Configure GPIO pins : IN4_Pin US4_TRIG_Pin */
+  GPIO_InitStruct.Pin = IN4_Pin|US4_TRIG_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(GPIOA, &GPIO_InitStruct);
+
+  /*Configure GPIO pin : US2_ECHO_OLD_Pin (PA5: antes ECHO de US2; solo entrada, NO tolera 5 V) */
+  GPIO_InitStruct.Pin = US2_ECHO_OLD_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_INPUT;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  HAL_GPIO_Init(US2_ECHO_OLD_GPIO_Port, &GPIO_InitStruct);
+
+  /*Configure GPIO pins : IN1_Pin US3_TRIG_Pin US1_TRIG_Pin */
+  GPIO_InitStruct.Pin = IN1_Pin|US3_TRIG_Pin|US1_TRIG_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_OUTPUT_PP;
+  GPIO_InitStruct.Pull = GPIO_NOPULL;
+  GPIO_InitStruct.Speed = GPIO_SPEED_FREQ_LOW;
+  HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+
+  /*Configure GPIO pins : US3_ECHO_Pin US4_ECHO_Pin US1_ECHO_Pin */
+  GPIO_InitStruct.Pin = US3_ECHO_Pin|US4_ECHO_Pin|US1_ECHO_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_IT_RISING_FALLING;
+  GPIO_InitStruct.Pull = GPIO_PULLDOWN;
+  HAL_GPIO_Init(GPIOB, &GPIO_InitStruct);
+
+  /*Configure GPIO pin : US2_ECHO_Pin */
+  GPIO_InitStruct.Pin = US2_ECHO_Pin;
+  GPIO_InitStruct.Mode = GPIO_MODE_IT_RISING_FALLING;
+  GPIO_InitStruct.Pull = GPIO_PULLDOWN;
+  HAL_GPIO_Init(US2_ECHO_GPIO_Port, &GPIO_InitStruct);
+
+  /* EXTI interrupt init*/
+  HAL_NVIC_SetPriority(EXTI3_IRQn, 0, 0);
+  HAL_NVIC_EnableIRQ(EXTI3_IRQn);
+
+  HAL_NVIC_SetPriority(EXTI9_5_IRQn, 0, 0);
+  HAL_NVIC_EnableIRQ(EXTI9_5_IRQn);
+
+  HAL_NVIC_SetPriority(EXTI15_10_IRQn, 0, 0);
+  HAL_NVIC_EnableIRQ(EXTI15_10_IRQn);
+
+/* USER CODE BEGIN MX_GPIO_Init_2 */
+/* USER CODE END MX_GPIO_Init_2 */
+}
+
+/* USER CODE BEGIN 4 */
+void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
+{
+    if (htim->Instance == TIM6) tick_flag = 1;
+}
+
+void HAL_GPIO_EXTI_Callback(uint16_t pin)
+{
+    if (pin == B1_Pin) {                     /* botón azul: paro */
+        ctrl.stop = 1;
+        return;
+    }
+    const uint8_t i = us_cur;
+    if (pin != US[i].en) return;             /* solo cuenta el sensor que se disparó */
+    uint32_t now = __HAL_TIM_GET_COUNTER(&htim5);
+    if (HAL_GPIO_ReadPin(US[i].ep, US[i].en) == GPIO_PIN_SET) {
+        us_rise = now;
+    } else {
+        float d = (float)(now - us_rise) / 58.f;          /* µs -> cm */
+        dist_cm[i] = (d > 2.f && d < 400.f) ? d : NAN;
+        us_done = 1;
+    }
+}
+/* USER CODE END 4 */
+
+/**
+  * @brief  This function is executed in case of error occurrence.
+  * @retval None
+  */
+void Error_Handler(void)
+{
+  /* USER CODE BEGIN Error_Handler_Debug */
+  __disable_irq();
+  if (htim2.Instance == TIM2)
+  {
+    TIM2->CCR1 = 0;                          /* motores sin PWM */
+    TIM2->CCR2 = 0;
+  }
+  while (1)
+  {
+  }
+  /* USER CODE END Error_Handler_Debug */
+}
+
+#ifdef  USE_FULL_ASSERT
+/**
+  * @brief  Reports the name of the source file and the source line number
+  *         where the assert_param error has occurred.
+  * @param  file: pointer to the source file name
+  * @param  line: assert_param error line source number
+  * @retval None
+  */
+void assert_failed(uint8_t *file, uint32_t line)
+{
+  /* USER CODE BEGIN 6 */
+  /* User can add his own implementation to report the file name and line number,
+     ex: printf("Wrong parameters value: file %s on line %d\r\n", file, line) */
+  /* USER CODE END 6 */
+}
+#endif /* USE_FULL_ASSERT */
