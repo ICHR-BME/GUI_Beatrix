@@ -1200,6 +1200,10 @@ class MainWindow(QMainWindow):
             self.routines_tab.set_progress(1, "La STM32 terminó la rutina.")
         elif ev[0] == "info":
             self._hint(f"Firmware: {ev[1]}")
+            if ev[1].lower().startswith("reinicio por") and "programador" not in ev[1]:
+                if time.monotonic() - getattr(self, "_connected_at", 0.0) > 3.0:
+                    self.log("err", f"La STM32 se reinició sola ({ev[1][13:].strip()}). Si pasa al "
+                                    "mover los motores, es la alimentación: ver Problemas comunes.")
         elif ev[0] == "mag":
             self.robot_tab.on_mag(*ev[1:])
         elif ev[0] == "magcal":
@@ -1316,6 +1320,7 @@ class MainWindow(QMainWindow):
         if link.connected and not self._synced:
             self._synced = True
             self.was_connected = True
+            self._connected_at = time.monotonic()
             self.reconnect_left = 0
             self.reconnect_timer.stop()
             link.send(P.cmd_mode(self.mode))

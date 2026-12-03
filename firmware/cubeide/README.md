@@ -54,10 +54,17 @@ Después de un error, manda `S` (o cambia de modo) para seguir.
 | `enc_l_sign`, `enc_r_sign` | −1, −1 | Signo de cada encoder |
 | `yaw_sign` | 1 | Signo del giroscopio |
 | `d_stop`, `d_slow`, `v_evasion`, `r_safe` | 25, 50, 0.5, 1 | Evasión y rutinas |
+| `pwm_ramp` | 4 | Rampa del PWM: × 100 % por segundo (4 = de 0 a tope en 0.25 s; 0 = sin rampa). Frenar sigue siendo inmediato |
 | `cpr_l`, `cpr_r` | 493.87, 493.69 | Pulsos por vuelta de rueda contando **un flanco de A** (el firmware cuenta 4×) |
 | `wheel_mm`, `track_mm` | 102, 197.1 | Diámetro de rueda y distancia entre ruedas |
 | `mag_k` | 0.05 | Qué tan rápido corrige la brújula el yaw (1/s; 0 = solo giroscopio) |
 | `mag_ox` … `mag_dir` | 0 | Calibración de la brújula; los llena «Calibrar brújula» |
+
+## Si algo falla al mover los motores
+
+- Al arrancar, la STM32 manda `INFO reinicio por: …` (encendido o caída fuerte de voltaje, watchdog, botón RESET, programador). La GUI avisa si pasa a mitad de la sesión.
+- **Watchdog**: si el lazo principal se traba más de ~1 s (por ejemplo, el I2C colgado por ruido), la STM32 se reinicia sola en vez de quedarse muda.
+- **Rampa** `pwm_ramp`: arranques e inversiones sin picos de corriente.
 
 ## Rumbo: MPU6050 + QMC5883P
 

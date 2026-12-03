@@ -407,6 +407,7 @@ El protocolo completo está en el README.
 |---|---|
 | No aparece ningún puerto [BT] | Empareja el HC-05 (Windows o Mac). Pulsa ↻. En Mac, si ya estaba emparejado y no aparece, quítalo en *Ajustes → Bluetooth* (Olvidar) y vuelve a emparejarlo. |
 | Mac: "Resource busy" / *está ocupado* | macOS dejó abierta la conexión. En *Ajustes → Bluetooth* desconecta el HC-05 (no lo olvides), o apaga y prende el robot, y vuelve a pulsar Conectar. |
+| Se cae el Bluetooth o deja de llegar telemetría **al mover los motores** | Es la alimentación: el arranque de los motores baja el voltaje y reinicia el HC-05 o la Nucleo. La consola dice *La STM32 se reinició sola* si fue la Nucleo. Revisa: Nucleo y HC-05 con su propio regulador o batería (no del 5 V del L298N), tierras unidas, capacitor de 470–1000 µF en la entrada del L298N, 100 nF en las terminales de cada motor y cables de motor lejos de los de I2C/Bluetooth. `pwm_ramp` (por defecto 4) suaviza los arranques; bájalo a 2 si sigue pasando. |
 | "Access denied" / "PermissionError" | Otro programa tiene abierto el COM (monitor serial de CubeIDE, PuTTY, Arduino). Ciérralo. |
 | *Conectado · sin datos* | Prueba el otro COM del módulo. Revisa los baudios y que TX/RX estén cruzados (TX de la STM32 → RXD del HC-05). Abre la Consola para ver si llega algo. |
 | Basura rara en la consola | Los baudios no coinciden entre el HC-05, la STM32 y la GUI. |

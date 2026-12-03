@@ -153,12 +153,33 @@ static void MX_TIM5_Init(void);
 /* USER CODE BEGIN 0 */
 
 /* ------------------------------------------------------------------ motores */
+/* Rampa: el PWM no puede cambiar más de pwm_ramp × 100 % por segundo. Arrancar o invertir
+ * de golpe pide un pico de corriente que baja el voltaje y puede reiniciar la Nucleo o el
+ * HC-05. Frenar a 0 (motors_stop) sigue siendo inmediato. */
+static float ramp_to(float cur, float want, float max_step)
+{
+    if (want > cur + max_step) return cur + max_step;
+    if (want < cur - max_step) return cur - max_step;
+    return want;
+}
+
 static void motor_out(float l, float r)               /* PWM en −999…999 */
 {
+    static uint32_t last_ms = 0;
+    const uint32_t now = HAL_GetTick();
+    float dt = (float)(now - last_ms) / 1000.f;
+    last_ms = now;
+    if (dt > 0.1f) dt = 0.1f;
+    const float ramp = CtrlLink_Param("pwm_ramp", 4.f);           /* 4 → 0 a 100 % en 0.25 s */
     if (l >  PWM_MAX) l =  PWM_MAX;
     if (l < -PWM_MAX) l = -PWM_MAX;
     if (r >  PWM_MAX) r =  PWM_MAX;
     if (r < -PWM_MAX) r = -PWM_MAX;
+    if (ramp > 0.f && !(l == 0.f && r == 0.f && pwm_l == 0.f && pwm_r == 0.f)) {
+        const float step = ramp * PWM_MAX * dt;
+        l = ramp_to(pwm_l, l, step);
+        r = ramp_to(pwm_r, r, step);
+    }
     /* L298N: IN1=1/IN2=0 avanza el izquierdo, IN3=1/IN4=0 el derecho (como forward()) */
     HAL_GPIO_WritePin(IN1_GPIO_Port, IN1_Pin, l >= 0.f ? GPIO_PIN_SET : GPIO_PIN_RESET);
     HAL_GPIO_WritePin(IN2_GPIO_Port, IN2_Pin, l >= 0.f ? GPIO_PIN_RESET : GPIO_PIN_SET);
@@ -172,6 +193,7 @@ static void motor_out(float l, float r)               /* PWM en −999…999 */
 
 static void motors_stop(void)
 {
+    pwm_l = pwm_r = 0.f;                                  /* sin rampa: frena ya */
     motor_out(0.f, 0.f);
     pi_l.integral = pi_r.integral = 0.f;
     tgt_l = tgt_r = 0.f;
@@ -611,6 +633,31 @@ static void oled_splash(void)
     ssd1306_UpdateScreen();
 }
 
+static uint32_t reset_csr = 0;                        /* RCC->CSR al arrancar */
+
+static const char *reset_cause(void)
+{
+    /* cualquier reinicio también marca PINRSTF, y el de encendido también BORRSTF */
+    if (reset_csr & RCC_CSR_IWDGRSTF) return "watchdog (el programa se trabo)";
+    if (reset_csr & RCC_CSR_SFTRSTF)  return "software / programador";
+    if (reset_csr & (RCC_CSR_PORRSTF | RCC_CSR_BORRSTF))
+        return "encendido o caida fuerte de voltaje";
+    if (reset_csr & RCC_CSR_PINRSTF)  return "boton RESET o ruido en NRST";
+    return "desconocido";
+}
+
+/* Watchdog independiente (LSI ~32 kHz / 32 → ~1 ms por cuenta): si el lazo se traba
+ * más de ~1 s, la STM32 se reinicia sola y lo reporta al arrancar. */
+static void iwdg_start(void)
+{
+    DBGMCU->APB1FZ |= DBGMCU_APB1_FZ_DBG_IWDG_STOP;     /* no reinicia al depurar en pausa */
+    IWDG->KR = 0x5555;
+    IWDG->PR = 3;                                         /* /32 */
+    IWDG->RLR = 1000;
+    IWDG->KR = 0xAAAA;
+    IWDG->KR = 0xCCCC;
+}
+
 static void boot_report(void)
 {
     static const uint8_t mags[2] = { 0x1E, 0x0D };
@@ -621,6 +668,8 @@ static void boot_report(void)
         if (i2c_present((uint16_t)(mags[i] << 1))) { mag = names[i]; break; }
     snprintf(buf, sizeof buf, "Beatrix fw lista. IMU %s, brujula %s, OLED %s. r en mm/s",
              imu_ok ? "MPU6050 ok" : "NO", mag, i2c_present(OLED_ADDR) ? "ok" : "no");
+    CtrlLink_Print(buf);
+    snprintf(buf, sizeof buf, "INFO reinicio por: %s", reset_cause());
     CtrlLink_Print(buf);
 }
 /* USER CODE END 0 */
@@ -633,6 +682,8 @@ int main(void)
 {
 
   /* USER CODE BEGIN 1 */
+  reset_csr = RCC->CSR;             /* por qué arrancó (antes de borrar las banderas) */
+  RCC->CSR |= RCC_CSR_RMVF;
 
   /* USER CODE END 1 */
 
@@ -676,6 +727,7 @@ int main(void)
   ctrl.mode = CTRL_MODE_MANUAL;     /* arranca quieto, en manual */
   boot_report();
   HAL_TIM_Base_Start_IT(&htim6);
+  iwdg_start();
   /* USER CODE END 2 */
 
   /* Infinite loop */
@@ -686,6 +738,7 @@ int main(void)
     CtrlLink_Poll();
     if (tick_flag) {
       tick_flag = 0;
+      IWDG->KR = 0xAAAA;            /* el lazo sigue vivo */
       k++;
       control_step(k);
       if (k % US_EVERY == 0) us_fire_next();
