@@ -7,6 +7,7 @@ import csv
 import math
 import os
 import sys
+import re
 import time
 from collections import deque
 
@@ -1200,6 +1201,17 @@ class MainWindow(QMainWindow):
             self.routines_tab.set_progress(1, "La STM32 terminó la rutina.")
         elif ev[0] == "info":
             self._hint(f"Firmware: {ev[1]}")
+            m = re.match(r"encendida hace (\d+) s, ultimo reinicio por: (.*)", ev[1])
+            lost = getattr(self, "_lost_at", None)
+            if m and lost is not None:
+                self._lost_at = None
+                gap = time.monotonic() - lost
+                if int(m.group(1)) < gap + 5:
+                    self.log("err", f"Se cayó el enlace y la STM32 SÍ se reinició ({m.group(2)}). "
+                                    "Probablemente bajó el voltaje al mover los motores.")
+                else:
+                    self.log("err", "Se cayó el enlace pero la STM32 siguió encendida: el que falló fue "
+                                    "el HC-05 (alimentación o ruido del lado del Bluetooth).")
             if ev[1].lower().startswith("reinicio por") and "programador" not in ev[1]:
                 if time.monotonic() - getattr(self, "_connected_at", 0.0) > 3.0:
                     self.log("err", f"La STM32 se reinició sola ({ev[1][13:].strip()}). Si pasa al "
@@ -1305,6 +1317,8 @@ class MainWindow(QMainWindow):
             err = link.error or "conexión cerrada"
             port_was_serial = isinstance(link, SerialLink)
             was = self.was_connected
+            if port_was_serial and was:
+                self._lost_at = time.monotonic()      # para saber luego si la STM32 se reinició
             self.disconnect_link()
             self.log("err", err)
             if port_was_serial and was and self.params_tab.autorec.isChecked():

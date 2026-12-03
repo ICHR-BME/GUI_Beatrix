@@ -51,7 +51,7 @@
 #ifndef CTRL_LINK_MAX_WAYPOINTS
 #define CTRL_LINK_MAX_WAYPOINTS 200u      /* 200 x 8 B = 1.6 KB de RAM */
 #endif
-#define CTRL_LINK_FW_VERSION "2.1"
+#define CTRL_LINK_FW_VERSION "2.2"
 
 enum { CTRL_MODE_AUTO = 0, CTRL_MODE_MANUAL = 1, CTRL_MODE_AVOID = 2 };
 
@@ -83,6 +83,9 @@ float   CtrlLink_ManualW(void);                    /* w con watchdog            
 /* --- parámetros (K,nombre,valor) --- */
 /* La STM32 también puede cambiar un parámetro (p. ej. al terminar de calibrar). */
 void    CtrlLink_SetParam(const char *name, float value);
+/* Lo llama ctrl_link después de contestar «?». El firmware puede definirla para agregar
+ * su propio INFO (tiempo encendido, causa del último reinicio…). Por defecto no hace nada. */
+void    CtrlLink_OnInfo(void);
 float   CtrlLink_Param(const char *name, float default_value);
 
 /* --- pines reasignables (P,señal,pin) --- */

@@ -100,7 +100,7 @@ def test_ctrl_link_path_commands(tmp_path):
     assert "start=1 v=1" in lines                       # v se limita a 1
     assert lines.count("WE,1") == 1                     # el segundo PathEnd no repite
     assert "ERR ruta vacia" in lines
-    assert any(l.startswith("INFO,beatrix fw=2.1") for l in lines)
+    assert any(l.startswith("INFO,beatrix fw=2.2") for l in lines)
 
 
 def test_heading_fusion(tmp_path):

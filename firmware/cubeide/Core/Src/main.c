@@ -658,6 +658,15 @@ static void iwdg_start(void)
     IWDG->KR = 0xCCCC;
 }
 
+/* respuesta extra a «?»: con esto la GUI sabe si la STM32 se reinició mientras no había enlace */
+void CtrlLink_OnInfo(void)
+{
+    char buf[80];
+    snprintf(buf, sizeof buf, "INFO encendida hace %lu s, ultimo reinicio por: %s",
+             (unsigned long)(HAL_GetTick() / 1000u), reset_cause());
+    CtrlLink_Print(buf);
+}
+
 static void boot_report(void)
 {
     static const uint8_t mags[2] = { 0x1E, 0x0D };

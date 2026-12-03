@@ -175,6 +175,8 @@ static void set_param(const char *name, float v)
     }
 }
 
+__attribute__((weak)) void CtrlLink_OnInfo(void) {}
+
 void CtrlLink_SetParam(const char *name, float value)
 {
     set_param(name, value);
@@ -309,6 +311,7 @@ static void handle_line(char *l)
             char *e = put_int(num, CTRL_LINK_MAX_SEGMENTS);
             *e = '\0';
             queue_msg("INFO,beatrix fw=" CTRL_LINK_FW_VERSION " segs_max=", num);
+            CtrlLink_OnInfo();
         }
         break;
     case 'W': case 'w':
