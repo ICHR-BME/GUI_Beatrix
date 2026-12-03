@@ -177,6 +177,25 @@ class RobotTab(QWidget):
             g2.addWidget(s, i // 2, i % 2)
         el.addLayout(g2)
         sv.addWidget(ec)
+
+        mc, ml = card("Brújula e IMU")
+        g3 = QGridLayout()
+        g3.setHorizontalSpacing(14)
+        g3.setVerticalSpacing(8)
+        self.s_mh = self._mini("Rumbo brújula")
+        self.s_mb = self._mini("|B| (1 = bien)")
+        self.s_bias = self._mini("Bias giroscopio")
+        self.s_tilt = self._mini("Inclinación")
+        for i, s in enumerate([self.s_mh, self.s_mb, self.s_bias, self.s_tilt]):
+            g3.addWidget(s, i // 2, i % 2)
+        ml.addLayout(g3)
+        self.mag_note = faint("Sin datos de la brújula.")
+        ml.addWidget(self.mag_note)
+        self.mag_btn = button("Calibrar brújula", checkable=True, slot=self._mag_cal_toggle,
+                              tip="Empieza la calibración; gira el robot 2 vueltas despacio y "
+                                  "vuelve a pulsar para terminar.")
+        ml.addWidget(self.mag_btn)
+        sv.addWidget(mc)
         sv.addStretch(1)
         h.addWidget(scrollable(side, 298))
 
@@ -193,6 +212,48 @@ class RobotTab(QWidget):
         k.label.setStyleSheet("font-size: 12px;")
         k.value.setStyleSheet("font-size: 15px; font-weight: 500;")
         return k
+
+    # ------------------------------------------------ brújula
+    def _mag_cal_toggle(self, on: bool) -> None:
+        if not self.ctx.is_connected():
+            self.mag_btn.setChecked(False)
+            self.mag_note.setText("Conéctate a la STM32 para calibrar.")
+            return
+        self.ctx.send_cmd(f"K,mag_cal,{1 if on else 0}\n")
+        self.mag_btn.setText("Terminar calibración" if on else "Calibrar brújula")
+        self.mag_note.setText(
+            "Gira el robot 2 vueltas completas, despacio y plano (a mano sirve), lejos de "
+            "fierros. Luego pulsa «Terminar calibración»." if on else "Calculando…")
+
+    def on_mag(self, hdg: float, norm: float, state: int, bias: float, tilt: float) -> None:
+        self.s_bias.set(bias, "{:+.2f} °/s")
+        self.s_tilt.set(tilt, "{:.1f}°")
+        if state == 2:
+            self.s_mh.set(None)
+            self.s_mb.set(norm, "{:.0f} muestras")
+            return
+        self.s_mh.set(hdg, "{:+.1f}°")
+        self.s_mb.set(norm, "{:.2f}")
+        if state < 0:
+            self.mag_note.setText("No hay brújula (QMC5883P en 0x2C): el yaw usa solo el giroscopio.")
+        elif not math.isfinite(norm):
+            self.mag_note.setText("Brújula sin calibrar: el yaw usa solo el giroscopio. "
+                                  "Pulsa «Calibrar brújula».")
+        elif not math.isfinite(hdg):
+            self.mag_note.setText("Campo deformado (motor, imán o fierro cerca): no se usa ahora.")
+        elif state == 1:
+            self.mag_note.setText("Brújula corrigiendo la deriva del giroscopio.")
+        else:
+            self.mag_note.setText("Brújula calibrada pero apagada (mag_k = 0).")
+
+    def on_magcal(self, ok: bool, data) -> None:
+        self.mag_btn.setChecked(False)
+        self.mag_btn.setText("Calibrar brújula")
+        if ok:
+            self.mag_note.setText(f"Calibrada ({data['turns']:.1f} vueltas). Los valores quedaron "
+                                  "en Parámetros y se mandan solos al conectar.")
+        else:
+            self.mag_note.setText(f"No se pudo calibrar: {data}. Vuelve a intentarlo.")
 
     # ------------------------------------------------ API
     HINTS = (

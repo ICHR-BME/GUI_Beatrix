@@ -254,6 +254,16 @@ Arriba a la izquierda eliges **Mapa** o **Radar**. Al pasar a modo **Manual** ca
 - **Ecos**: los arcos de los últimos 6 s se quedan como puntos azules que se desvanecen. Se mueven con la odometría, así que al avanzar o girar se van dibujando las paredes y cajas que pasaron por los sensores laterales. Si la odometría está mal (ruedas que patinan, signo de encoder), los ecos se embarran: en ese caso apágalos.
 - Rueda del mouse para acercar; **doble clic** o el ícono de centrar regresa a la vista normal. El borrador limpia los ecos.
 
+### Brújula e IMU
+
+Tarjeta en la columna derecha de la pestaña Robot:
+
+- **Rumbo brújula**: hacia dónde dice la brújula que apunta el robot, alineado con el yaw (si los dos se separan mucho, algo deforma el campo).
+- **|B|**: tamaño del campo comparado con la calibración. Cerca de **1** está bien; si se sale de 0.7–1.3 la brújula se ignora.
+- **Bias giroscopio**: lo que el firmware le resta al giroscopio. Se re-aprende solo cada vez que el robot se queda quieto.
+- **Inclinación**: debe ser casi 0° si la tarjeta está plana.
+- **Calibrar brújula**: pulsa, gira el robot 2 vueltas completas despacio y plano, y pulsa **Terminar calibración**. Los valores quedan en Parámetros (`mag_…`) y se mandan solos al conectar.
+
 > El mapa solo se mueve si el firmware manda la línea `TEL` (ver [sección 13](#13-lo-que-necesita-el-firmware)). En modo Demo también aparecen las paredes y los obstáculos de la pista simulada.
 
 ## 8. Pestaña Pines

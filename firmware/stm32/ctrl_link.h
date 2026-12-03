@@ -43,7 +43,7 @@
 #define CTRL_LINK_MAX_SEGMENTS 128u       /* 128 x 12 B = 1.5 KB de RAM */
 #endif
 #ifndef CTRL_LINK_MAX_PARAMS
-#define CTRL_LINK_MAX_PARAMS 32u
+#define CTRL_LINK_MAX_PARAMS     40u
 #endif
 #ifndef CTRL_LINK_MAX_PINS
 #define CTRL_LINK_MAX_PINS 16u
@@ -81,6 +81,8 @@ float   CtrlLink_ManualV(void);                    /* v con watchdog            
 float   CtrlLink_ManualW(void);                    /* w con watchdog                  */
 
 /* --- parámetros (K,nombre,valor) --- */
+/* La STM32 también puede cambiar un parámetro (p. ej. al terminar de calibrar). */
+void    CtrlLink_SetParam(const char *name, float value);
 float   CtrlLink_Param(const char *name, float default_value);
 
 /* --- pines reasignables (P,señal,pin) --- */

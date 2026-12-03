@@ -14,6 +14,14 @@ Telemetría del robot (opcional, STM32 -> PC):
         yaw_deg:   orientación del IMU en grados (nan si no hay IMU)
         d1..d4:    distancias de los 4 ultrasónicos en cm (nan si no hay)
     Se aceptan menos columnas; las que falten cuentan como nan.
+Brújula / IMU (STM32 -> PC, 2 Hz):
+    MAG,rumbo,|B|,estado,bias,incl   rumbo de la brújula ya alineado al yaw (°, nan si no
+                                     está calibrada), |B| normalizado (~1 = bien; durante la
+                                     calibración: muestras), estado (1 corrigiendo, 0 sin
+                                     corregir, 2 calibrando, −1 sin brújula), bias del gyro
+                                     (°/s) e inclinación (°)
+    MAGCAL,1,ox,oy,rx,ry,ejes,dir,vueltas   calibración lista (o MAGCAL,0,motivo)
+
 Eventos (STM32 -> PC):
     QS,<i>     la rutina guardada en la STM32 empezó el segmento i
     QE         la rutina guardada en la STM32 terminó
@@ -245,4 +253,18 @@ def parse_event(line: str) -> tuple | None:
             return ("wend", 0)
     if up.startswith("INFO"):
         return ("info", s[5:].strip() if len(s) > 5 else "")
+    if up.startswith("MAGCAL,"):
+        parts = s.split(",")
+        if len(parts) >= 9 and parts[1].strip() == "1":
+            try:
+                v = [float(x) for x in parts[2:9]]
+            except ValueError:
+                return ("magcal", False, "respuesta ilegible")
+            return ("magcal", True, {"mag_ox": v[0], "mag_oy": v[1], "mag_rx": v[2], "mag_ry": v[3],
+                                     "mag_axes": int(v[4]), "mag_dir": int(v[5]), "turns": v[6]})
+        return ("magcal", False, ",".join(parts[2:]).strip() or "falló")
+    if up.startswith("MAG,"):
+        v = [_to_float(x) for x in s.split(",")[1:6]]
+        v = [float("nan") if x is None else x for x in v] + [float("nan")] * (5 - len(v))
+        return ("mag", v[0], v[1], int(v[2]) if math.isfinite(v[2]) else -1, v[3], v[4])
     return None

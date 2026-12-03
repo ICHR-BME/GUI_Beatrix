@@ -54,6 +54,24 @@ Después de un error, manda `S` (o cambia de modo) para seguir.
 | `enc_l_sign`, `enc_r_sign` | −1, −1 | Signo de cada encoder |
 | `yaw_sign` | 1 | Signo del giroscopio |
 | `d_stop`, `d_slow`, `v_evasion`, `r_safe` | 25, 50, 0.5, 1 | Evasión y rutinas |
+| `cpr_l`, `cpr_r` | 493.87, 493.69 | Pulsos por vuelta de rueda contando **un flanco de A** (el firmware cuenta 4×) |
+| `wheel_mm`, `track_mm` | 102, 197.1 | Diámetro de rueda y distancia entre ruedas |
+| `mag_k` | 0.05 | Qué tan rápido corrige la brújula el yaw (1/s; 0 = solo giroscopio) |
+| `mag_ox` … `mag_dir` | 0 | Calibración de la brújula; los llena «Calibrar brújula» |
+
+## Rumbo: MPU6050 + QMC5883P
+
+El yaw que manda la línea `TEL` ya no es solo el giroscopio integrado:
+
+1. **Giroscopio (MPU6050, ±500 °/s, 100 Hz)**: da el giro rápido. Al encender mide su bias 1 s (deja el robot quieto) y **lo vuelve a aprender cada vez que el robot se queda quieto** (encoders sin moverse 0.3 s y giro < 2 °/s). Quieto, el yaw no deriva.
+2. **Brújula (QMC5883P en 0x2C, ±8 G, 50 Hz)**: corrige lento la deriva que quede (constante de tiempo 1/`mag_k` = 20 s) y además afina el bias del giroscopio mientras el robot se mueve. Solo se usa si está calibrada y si |B| está entre 0.7 y 1.3 veces el de la calibración; si un motor, imán o fierro deforma el campo, se ignora.
+3. **Acelerómetro**: da la inclinación (para ver si la tarjeta está montada plana).
+
+La odometría de la STM32 (seguir ruta) y el mapa de la GUI usan este yaw. El avance sale de los encoders con `cpr_l`, `cpr_r` y `wheel_mm` de cada rueda.
+
+**Calibrar la brújula** (una vez, o cuando cambies algo de lugar en el robot): pestaña **Robot → Calibrar brújula**, gira el robot **2 vueltas completas, despacio y plano** (a mano sirve, lejos de mesas de metal) y pulsa **Terminar calibración**. La STM32 detecta sola cuál eje quedó vertical, el centro y la escala de cada eje y el sentido respecto al giroscopio, y manda `MAGCAL,…`. La GUI guarda los valores en Parámetros y los manda cada vez que te conectas.
+
+Cada 0.5 s la STM32 manda `MAG,rumbo,|B|,estado,bias,inclinación`; la pestaña Robot lo muestra en la tarjeta **Brújula e IMU**.
 
 ## Pendientes de hardware
 

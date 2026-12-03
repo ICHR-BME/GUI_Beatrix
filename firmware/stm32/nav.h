@@ -79,6 +79,6 @@ float      Nav_Progress(const Nav_t *nav);
 void Odom_Reset(Odom_t *o);
 /* m_per_tick y track_m del robot; yaw_deg = NAN si no hay IMU. */
 void Odom_Update(Odom_t *o, int32_t enc_l, int32_t enc_r, float yaw_deg,
-                 float m_per_tick, float track_m);
+                 float m_per_tick_l, float m_per_tick_r, float track_m);
 
 #endif /* NAV_H */

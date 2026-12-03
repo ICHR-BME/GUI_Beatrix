@@ -1200,6 +1200,20 @@ class MainWindow(QMainWindow):
             self.routines_tab.set_progress(1, "La STM32 terminó la rutina.")
         elif ev[0] == "info":
             self._hint(f"Firmware: {ev[1]}")
+        elif ev[0] == "mag":
+            self.robot_tab.on_mag(*ev[1:])
+        elif ev[0] == "magcal":
+            ok, data = ev[1], ev[2]
+            if ok:
+                for name, val in data.items():
+                    if name.startswith("mag_"):
+                        self.params_tab.set_value(name, val)
+                self.params_tab._save()
+                self.log("sys", "Brújula calibrada: " + ", ".join(
+                    f"{k}={v:g}" for k, v in data.items()))
+            else:
+                self.log("err", f"Calibración de brújula: {data}")
+            self.robot_tab.on_magcal(ok, data)
         elif ev[0] == "wstep" and self.follow_onboard:
             i, code = ev[1], ev[2]
             frac = i / max(1, self.follow_n - 1)
@@ -1310,6 +1324,10 @@ class MainWindow(QMainWindow):
                 self.new_track(self.track_seed)
             if self.params_tab.auto_send.isChecked():
                 self.send_paced([f"K,{n},{v:g}\n" for n, v, _ in self.params_tab.params()])
+            elif not self.is_demo():
+                # la calibración de la brújula y la geometría viven en la PC: siempre se mandan
+                self.send_paced([f"K,{n},{v:g}\n" for n, v, _ in self.params_tab.params()
+                                 if n.startswith("mag_") or n in ("cpr_l", "cpr_r", "wheel_mm", "track_mm")])
             if self.params_tab.log_chk.isChecked():
                 base = self.logger.start()
                 self.log("sys", f"Guardando sesión en {base}_*.csv")

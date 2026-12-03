@@ -349,3 +349,18 @@ def test_port_list_macos_and_windows():
     usb = [p for p in out if p.device == "/dev/cu.usbmodem1103"][0]
     assert usb.label.startswith("[USB] usbmodem1103")
     assert "ocupado" in link.friendly_open_error("/dev/cu.HC-05", OSError(16, "Resource busy"))
+
+
+def test_mag_lines_and_compass_card():
+    ev = P.parse_event("MAG,-12.5,0.98,1,0.123,1.5")
+    assert ev[0] == "mag" and ev[1] == -12.5 and ev[3] == 1 and abs(ev[4] - 0.123) < 1e-9
+    ev = P.parse_event("MAG,nan,nan,0,0.010,0.4")
+    assert ev[0] == "mag" and math.isnan(ev[1]) and ev[3] == 0
+    ok = P.parse_event("MAGCAL,1,300.1,120.4,1799.8,1649.6,1,-1,1.98")
+    assert ok[0] == "magcal" and ok[1] is True and ok[2]["mag_dir"] == -1 and ok[2]["mag_rx"] == 1799.8
+    bad = P.parse_event("MAGCAL,0,falta girar: da al menos una vuelta completa")
+    assert bad[1] is False and "vuelta" in bad[2]
+    from control_gui.storage import DEFAULT_PARAMS
+    names = [p[0] for p in DEFAULT_PARAMS]
+    assert len(names) <= 32 and all(len(n) <= 11 for n in names)   # caben en ctrl_link
+    assert {"mag_k", "mag_rx", "cpr_l", "wheel_mm"} <= set(names)

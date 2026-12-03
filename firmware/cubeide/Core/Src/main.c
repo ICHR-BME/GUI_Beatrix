@@ -31,6 +31,8 @@
 #include <string.h>
 #include "ctrl_link.h"
 #include "nav.h"
+#include "heading.h"
+#include "sensors.h"
 #include "ssd1306.h"
 #include "ssd1306_fonts.h"
 /* USER CODE END Includes */
@@ -52,10 +54,11 @@ typedef struct {
 #define PWM_MAX        999.0f   /* ARR de TIM2                                           */
 
 /* Medido en PWM_challenge: 493.87 / 493.69 pulsos por vuelta contando un flanco de A.
- * Con el encoder por hardware (TI1 y TI2) son 4× más cuentas. Rueda de 102 mm. */
+ * Con el encoder por hardware (TI1 y TI2) son 4× más cuentas. Rueda de 102 mm.
+ * Se cambian desde la GUI con los parámetros cpr_l, cpr_r (por flanco de A) y wheel_mm. */
 #define WHEEL_D_MM     102.0f
-#define CPR_L          (4.0f * 493.87f)
-#define CPR_R          (4.0f * 493.69f)
+#define PPR_L          493.87f
+#define PPR_R          493.69f
 
 #define MPU6050_ADDR   (0x68u << 1)
 #define OLED_ADDR      (0x3Cu << 1)
@@ -116,10 +119,14 @@ static volatile uint8_t  us_cur = 3;
 static volatile uint8_t  us_done = 1;
 static volatile uint32_t us_rise = 0;
 
-/* IMU */
-static uint8_t imu_ok = 0;
-static float   gyro_bias = 0.f;
-static float   yaw_deg = NAN;
+/* IMU + brújula */
+static uint8_t   imu_ok = 0;
+static uint8_t   mag_ok = 0;
+static float     yaw_deg = NAN;
+static Heading_t hdg;
+static Mpu_t     mpu;
+static float     mag_raw[3];
+static uint8_t   mag_cal_running = 0;
 
 /* ruta con evasión */
 static Nav_t   nav;
@@ -221,12 +228,19 @@ static void read_encoders(void)
     last_r = cr;
 }
 
+/* mm que avanza la rueda por cada cuenta del encoder (x4) */
+static float mm_per_tick(uint8_t right)
+{
+    const float ppr = right ? CtrlLink_Param("cpr_r", PPR_R) : CtrlLink_Param("cpr_l", PPR_L);
+    return 3.14159265f * CtrlLink_Param("wheel_mm", WHEEL_D_MM) / (4.f * (ppr > 1.f ? ppr : 1.f));
+}
+
 static void update_speeds(void)                          /* cada SPEED_TICKS */
 {
     static int32_t pl = 0, pr = 0;
     const float dt = (float)(SPEED_TICKS * TS_MS) / 1000.f;
-    speed_l = (float)(enc_l - pl) * (3.14159265f * WHEEL_D_MM / CPR_L) / dt;
-    speed_r = (float)(enc_r - pr) * (3.14159265f * WHEEL_D_MM / CPR_R) / dt;
+    speed_l = (float)(enc_l - pl) * mm_per_tick(0) / dt;
+    speed_r = (float)(enc_r - pr) * mm_per_tick(1) / dt;
     pl = enc_l;
     pr = enc_r;
 }
@@ -261,52 +275,141 @@ static uint8_t i2c_present(uint16_t addr)
     return HAL_I2C_IsDeviceReady(&hi2c1, addr, 2, 5) == HAL_OK;
 }
 
-static uint8_t gyro_z_dps(float *gz)
+
+/* número con 1–3 decimales sin printf de float (newlib-nano no lo trae) */
+static char *fmt_f(char *o, float x, int dec)
 {
-    uint8_t b[2];
-    if (HAL_I2C_Mem_Read(&hi2c1, MPU6050_ADDR, 0x47, 1, b, 2, 3) != HAL_OK) return 0;
-    *gz = (float)(int16_t)((b[0] << 8) | b[1]) / 131.0f;   /* ±250 °/s */
-    return 1;
+    if (isnan(x) || isinf(x)) { strcpy(o, "nan"); return o + 3; }
+    int32_t sc = dec >= 3 ? 1000 : dec == 2 ? 100 : 10;
+    int32_t v = (int32_t)lroundf(x * (float)sc);
+    if (v < 0) { *o++ = '-'; v = -v; }
+    o += sprintf(o, "%ld.", (long)(v / sc));
+    o += sprintf(o, dec >= 3 ? "%03ld" : dec == 2 ? "%02ld" : "%01ld", (long)(v % sc));
+    return o;
+}
+
+static void mag_cfg(HeadingMagCfg_t *c)
+{
+    const float rx = CtrlLink_Param("mag_rx", 0.f), ry = CtrlLink_Param("mag_ry", 0.f);
+    c->k    = CtrlLink_Param("mag_k", 0.05f);
+    c->ox   = CtrlLink_Param("mag_ox", 0.f);
+    c->oy   = CtrlLink_Param("mag_oy", 0.f);
+    c->sx   = rx > 1.f ? 1.f / rx : 0.f;
+    c->sy   = ry > 1.f ? 1.f / ry : 0.f;
+    c->axes = (int)CtrlLink_Param("mag_axes", 0.f);
+    c->dir  = CtrlLink_Param("mag_dir", 1.f) < 0.f ? -1 : 1;
 }
 
 static void imu_init(void)
 {
-    uint8_t d;
-    imu_ok = 0;
-    if (!i2c_present(MPU6050_ADDR)) return;
-    d = 0x00; HAL_I2C_Mem_Write(&hi2c1, MPU6050_ADDR, 0x6B, 1, &d, 1, 5);   /* despierta */
-    d = 0x03; HAL_I2C_Mem_Write(&hi2c1, MPU6050_ADDR, 0x1A, 1, &d, 1, 5);   /* DLPF 44 Hz */
-    d = 0x00; HAL_I2C_Mem_Write(&hi2c1, MPU6050_ADDR, 0x1B, 1, &d, 1, 5);   /* ±250 °/s */
-    HAL_Delay(50);
-    /* bias: el robot debe estar quieto ~1 s al encender */
-    float sum = 0.f, g;
-    int n = 0;
-    for (int i = 0; i < 200; i++) {
-        if (gyro_z_dps(&g)) { sum += g; n++; }
-        HAL_Delay(5);
+    imu_ok = Mpu_Init(&hi2c1);
+    mag_ok = Qmc_Init(&hi2c1);
+    float bias = 0.f;
+    if (imu_ok) {
+        /* bias inicial: el robot debe estar quieto ~1 s al encender (después se re-aprende
+         * solo cada vez que se queda quieto) */
+        float sum = 0.f;
+        int n = 0;
+        for (int i = 0; i < 100; i++) {
+            if (Mpu_Read(&mpu)) { sum += mpu.gz; n++; }
+            HAL_Delay(10);
+        }
+        if (n > 70) bias = sum / (float)n; else imu_ok = 0;
     }
-    if (n < 150) return;
-    gyro_bias = sum / (float)n;
-    yaw_deg = 0.f;
-    imu_ok = 1;
+    Heading_Init(&hdg, bias);
+    yaw_deg = imu_ok ? 0.f : NAN;
 }
 
-static void imu_update(void)
+static void mag_cal_poll(void)
 {
-    static uint8_t fails = 0;
-    float g;
+    const uint8_t want = CtrlLink_Param("mag_cal", 0.f) > 0.5f;
+    if (want && !mag_cal_running) {
+        if (!mag_ok) {
+            CtrlLink_SetParam("mag_cal", 0.f);
+            CtrlLink_Print("MAGCAL,0,no hay QMC5883P en 0x2C");
+            return;
+        }
+        mag_cal_running = 1;
+        motors_stop();
+        Heading_CalStart(&hdg);
+        CtrlLink_Print("INFO Calibrando brujula: gira el robot 2 vueltas despacio");
+    } else if (mag_cal_running && (!want || hdg.cal_n >= HEADING_CAL_MAX)) {
+        mag_cal_running = 0;
+        CtrlLink_SetParam("mag_cal", 0.f);
+        HeadingCal_t r = Heading_CalFinish(&hdg);
+        char b[96], *o = b;
+        if (!r.ok) {
+            snprintf(b, sizeof b, "MAGCAL,0,%s", r.why);
+        } else {
+            const float rx = 1.f / r.cfg.sx, ry = 1.f / r.cfg.sy;
+            CtrlLink_SetParam("mag_ox", r.cfg.ox);
+            CtrlLink_SetParam("mag_oy", r.cfg.oy);
+            CtrlLink_SetParam("mag_rx", rx);
+            CtrlLink_SetParam("mag_ry", ry);
+            CtrlLink_SetParam("mag_axes", (float)r.cfg.axes);
+            CtrlLink_SetParam("mag_dir", (float)r.cfg.dir);
+            o += sprintf(o, "MAGCAL,1,");
+            o = fmt_f(o, r.cfg.ox, 1); *o++ = ',';
+            o = fmt_f(o, r.cfg.oy, 1); *o++ = ',';
+            o = fmt_f(o, rx, 1); *o++ = ',';
+            o = fmt_f(o, ry, 1); *o++ = ',';
+            o += sprintf(o, "%d,%d,", r.cfg.axes, r.cfg.dir);
+            o = fmt_f(o, r.turns, 2);
+            *o = '\0';
+        }
+        CtrlLink_Print(b);
+    }
+}
+
+/* cada tick (10 ms): giroscopio siempre, brújula a 50 Hz */
+static void imu_update(uint32_t k)
+{
+    static uint8_t fails = 0, mfails = 0;
+    static int32_t pl = 0, pr = 0;
+    static uint16_t still_ticks = 0;
     if (!imu_ok) return;
-    if (gyro_z_dps(&g)) {
+    mag_cal_poll();
+    if (enc_l == pl && enc_r == pr) { if (still_ticks < 1000) still_ticks++; }
+    else still_ticks = 0;
+    pl = enc_l; pr = enc_r;
+
+    const float *m = NULL;
+    if (mag_ok && (k & 1u) == 0u) {
+        const int q = Qmc_Read(mag_raw);
+        if (q > 0) { m = mag_raw; mfails = 0; }
+        else if (q < 0 && ++mfails > 50) {
+            mag_ok = 0;
+            CtrlLink_Print("ERR brujula sin respuesta: sigo solo con el giroscopio");
+        }
+    }
+    if (Mpu_Read(&mpu)) {
         fails = 0;
-        const float sgn = CtrlLink_Param("yaw_sign", 1.f) < 0.f ? -1.f : 1.f;
-        float rate = g - gyro_bias;
-        if (fabsf(rate) < 0.3f) rate = 0.f;               /* zona muerta contra la deriva */
-        yaw_deg += sgn * rate * (TS_MS / 1000.f);
+        HeadingMagCfg_t cfg;
+        mag_cfg(&cfg);
+        yaw_deg = Heading_Update(&hdg, mpu.gz, CtrlLink_Param("yaw_sign", 1.f), still_ticks >= 30u,
+                                 m, &cfg, TS_MS / 1000.f);
     } else if (++fails > 20) {
         imu_ok = 0;                                        /* se desconectó: deja de mandar yaw */
         yaw_deg = NAN;
         CtrlLink_Print("ERR IMU sin respuesta: yaw desactivado");
     }
+}
+
+/* MAG,rumbo_brujula,|B|,usada,bias_gyro,inclinacion  (2 Hz, para la GUI) */
+static void send_mag(void)
+{
+    if (!imu_ok) return;
+    char b[72], *o = b;
+    o += sprintf(o, "MAG,");
+    o = fmt_f(o, mag_cal_running ? NAN : hdg.mag_hdg, 1); *o++ = ',';
+    o = fmt_f(o, mag_cal_running ? (float)hdg.cal_n : hdg.mag_norm, 2); *o++ = ',';
+    o += sprintf(o, "%d,", mag_cal_running ? 2 : (mag_ok ? hdg.mag_used : -1));
+    o = fmt_f(o, hdg.bias, 3); *o++ = ',';
+    const float tilt = acosf(fminf(1.f, fabsf(mpu.az) /
+                       fmaxf(1e-3f, sqrtf(mpu.ax * mpu.ax + mpu.ay * mpu.ay + mpu.az * mpu.az)))) * 57.29578f;
+    o = fmt_f(o, tilt, 1);
+    *o = '\0';
+    CtrlLink_Print(b);
 }
 
 /* ------------------------------------------------------------------ modos */
@@ -347,8 +450,7 @@ static uint8_t nav_step(float *v, float *w)
         nav_on = 1;
     }
     if (!nav_on) return 0;
-    Odom_Update(&odom, enc_l, enc_r, yaw_deg,
-                CtrlLink_Param("mm_tick", 3.14159265f * WHEEL_D_MM / CPR_L) / 1000.f,
+    Odom_Update(&odom, enc_l, enc_r, yaw_deg, mm_per_tick(0) / 1000.f, mm_per_tick(1) / 1000.f,
                 CtrlLink_Param("track_mm", 197.1f) / 1000.f);
     static NavState_t last = NAV_FOLLOW;
     static uint16_t last_idx = 0xFFFF, k = 0;
@@ -410,11 +512,12 @@ static void runaway_check(void)
 static void control_step(uint32_t k)
 {
     read_encoders();
-    imu_update();
+    imu_update(k);
     if (ctrl.zero) {
         ctrl.zero = 0;
         enc_l = enc_r = 0;
         Odom_Reset(&odom);
+        Heading_Reset(&hdg);
         if (imu_ok) yaw_deg = 0.f;
     }
 
@@ -503,19 +606,21 @@ static void oled_splash(void)
     ssd1306_WriteString("BT + USB 9600", Font_7x10, White);
     ssd1306_SetCursor(0, 38);
     ssd1306_WriteString(imu_ok ? "IMU ok" : "IMU no", Font_7x10, White);
+    ssd1306_SetCursor(0, 50);
+    ssd1306_WriteString(mag_ok ? "Brujula ok" : "Brujula no", Font_7x10, White);
     ssd1306_UpdateScreen();
 }
 
 static void boot_report(void)
 {
-    static const uint8_t mags[3] = { 0x1E, 0x0D, 0x2C };
-    static const char *names[3] = { "HMC5883L 0x1E", "QMC5883L 0x0D", "QMC5883P 0x2C" };
+    static const uint8_t mags[2] = { 0x1E, 0x0D };
+    static const char *names[2] = { "HMC5883L (no soportado)", "QMC5883L (no soportado)" };
     char buf[96];
-    const char *mag = "ninguno";
-    for (int i = 0; i < 3; i++)
+    const char *mag = mag_ok ? "QMC5883P ok" : "ninguno";
+    for (int i = 0; i < 2 && !mag_ok; i++)
         if (i2c_present((uint16_t)(mags[i] << 1))) { mag = names[i]; break; }
-    snprintf(buf, sizeof buf, "Beatrix fw lista. IMU %s, magnetometro %s, OLED %s. r en mm/s",
-             imu_ok ? "ok" : "NO", mag, i2c_present(OLED_ADDR) ? "ok" : "no");
+    snprintf(buf, sizeof buf, "Beatrix fw lista. IMU %s, brujula %s, OLED %s. r en mm/s",
+             imu_ok ? "MPU6050 ok" : "NO", mag, i2c_present(OLED_ADDR) ? "ok" : "no");
     CtrlLink_Print(buf);
 }
 /* USER CODE END 0 */
@@ -588,6 +693,8 @@ int main(void)
         CtrlLink_SendTelemetry(enc_l, enc_r, yaw_deg, dist_cm[0], dist_cm[1], dist_cm[2], dist_cm[3]);
       else if (k % SEND_EVERY == 0)
         CtrlLink_Send(ctrl.mode == CTRL_MODE_AUTO ? ctrl.ref : NAN, y_out, u_out);
+      else if (k % 50u == 27u)
+        send_mag();
     }
     /* USER CODE END WHILE */
 

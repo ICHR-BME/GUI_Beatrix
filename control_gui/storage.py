@@ -32,6 +32,19 @@ DEFAULT_PARAMS = [
     ["d_slow", 50, "Evasión: distancia para empezar a bajar velocidad (cm)"],
     ["v_evasion", 0.5, "Evasión: velocidad de crucero (0–1)"],
     ["r_safe", 1, "Rutina en la STM32: esperar si hay obstáculo enfrente (1 = sí, 0 = no)"],
+    # odometría (firmware)
+    ["cpr_l", 493.87, "Encoder izq.: pulsos por vuelta de rueda contando un flanco de A"],
+    ["cpr_r", 493.69, "Encoder der.: pulsos por vuelta de rueda contando un flanco de A"],
+    ["wheel_mm", 102, "Diámetro de rueda (mm)"],
+    ["track_mm", 197.1, "Distancia entre ruedas (mm), para la odometría sin IMU"],
+    # brújula QMC5883P: los mag_* los llena «Calibrar brújula» (pestaña Robot)
+    ["mag_k", 0.05, "Brújula: qué tan rápido corrige el yaw del giroscopio (1/s, 0 = no usarla)"],
+    ["mag_ox", 0, "Brújula (calibración): centro del eje 1"],
+    ["mag_oy", 0, "Brújula (calibración): centro del eje 2"],
+    ["mag_rx", 0, "Brújula (calibración): radio del eje 1 (0 = sin calibrar)"],
+    ["mag_ry", 0, "Brújula (calibración): radio del eje 2"],
+    ["mag_axes", 0, "Brújula (calibración): ejes horizontales 0 = x,y · 1 = x,z · 2 = y,z"],
+    ["mag_dir", 1, "Brújula (calibración): sentido respecto al giroscopio (+1 / −1)"],
 ]
 
 # parámetros de la plantilla anterior (antes del firmware real) que ya no usa nadie

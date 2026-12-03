@@ -281,7 +281,7 @@ void Odom_Reset(Odom_t *o)
 }
 
 void Odom_Update(Odom_t *o, int32_t enc_l, int32_t enc_r, float yaw_deg,
-                 float m_per_tick, float track_m)
+                 float m_per_tick_l, float m_per_tick_r, float track_m)
 {
     uint8_t has_yaw = !(isnan(yaw_deg) || isinf(yaw_deg));
     if (!o->started) {
@@ -290,8 +290,8 @@ void Odom_Update(Odom_t *o, int32_t enc_l, int32_t enc_r, float yaw_deg,
         if (has_yaw) { o->yaw0 = yaw_deg; o->has_yaw0 = 1; }
         return;
     }
-    float dl = (float)(enc_l - o->last_l) * m_per_tick;
-    float dr = (float)(enc_r - o->last_r) * m_per_tick;
+    float dl = (float)(enc_l - o->last_l) * m_per_tick_l;
+    float dr = (float)(enc_r - o->last_r) * m_per_tick_r;
     o->last_l = enc_l; o->last_r = enc_r;
     float ds = 0.5f * (dl + dr), dth;
     if (has_yaw) {

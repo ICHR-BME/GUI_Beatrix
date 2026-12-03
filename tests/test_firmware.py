@@ -27,7 +27,7 @@ STATE_C = {N.FOLLOW: 0, N.TURN: 1, N.SHIFT: 2, N.BESIDE: 3, N.DONE: 4, N.BLOCKED
 
 def _build(tmp_path, name, sources):
     exe = tmp_path / name
-    subprocess.run([CC, "-O2", "-Wall", "-Wextra", "-Werror", f"-I{STUB}", "-o", str(exe),
+    subprocess.run([CC, "-O2", "-Wall", "-Wextra", "-Werror", f"-I{STUB}", f"-I{FW}", "-o", str(exe),
                     *map(str, sources), "-lm"], check=True, capture_output=True, text=True)
     return exe
 
@@ -101,3 +101,19 @@ def test_ctrl_link_path_commands(tmp_path):
     assert lines.count("WE,1") == 1                     # el segundo PathEnd no repite
     assert "ERR ruta vacia" in lines
     assert any(l.startswith("INFO,beatrix fw=2.1") for l in lines)
+
+
+def test_heading_fusion(tmp_path):
+    """heading.c: bias aprendido quieto, brújula corrige deriva, ignora campo deformado, calibra."""
+    exe = _build(tmp_path, "heading_main", [STUB / "heading_main.c", FW / "heading.c"])
+    out = subprocess.run([str(exe)], capture_output=True, text=True, check=True).stdout
+    r = {k: float(v) for k, v in (ln.split() for ln in out.strip().splitlines())}
+    assert abs(r["still_drift"]) < 1.0 and abs(r["still_bias"] - 1.0) < 0.05
+    assert abs(r["err_gyro"]) > 20            # solo giroscopio con 3 % de error y bias: deriva
+    assert abs(r["err_mag"]) < 2.0            # con brújula vuelve a la verdad
+    assert r["disturbed_used"] == 0 and r["disturbed_yaw"] == 0
+    assert r["cal_ok"] == 1 and r["cal_axes"] == 1 and r["cal_dir"] == -1
+    assert abs(r["cal_ox"] - 300) < 20 and abs(r["cal_oy"] - 120) < 20
+    assert abs(r["cal_rx"] - 1800) < 30 and abs(r["cal_ry"] - 1650) < 30
+    assert r["cal_turns"] > 1.5
+    assert r["half_ok"] == 0                  # media vuelta no alcanza

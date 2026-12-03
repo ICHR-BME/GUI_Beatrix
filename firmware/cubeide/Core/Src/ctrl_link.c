@@ -23,7 +23,7 @@ static char     s_tx2[112];
 
 /* cola de mensajes cortos */
 #define MSGQ_N   6u
-#define MSGQ_LEN 40u
+#define MSGQ_LEN 96u
 static char    s_msgq[MSGQ_N][MSGQ_LEN];
 static uint8_t s_msgq_head, s_msgq_count;
 
@@ -173,6 +173,11 @@ static void set_param(const char *name, float v)
         s_params[s_nparams].value = v;
         s_nparams++;
     }
+}
+
+void CtrlLink_SetParam(const char *name, float value)
+{
+    set_param(name, value);
 }
 
 float CtrlLink_Param(const char *name, float default_value)

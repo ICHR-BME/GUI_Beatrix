@@ -172,7 +172,8 @@ static uint8_t nav_step(float *v, float *w)
     }
     if (!nav_on) return 0;
     Odom_Update(&odom, enc_l, enc_r, yaw_deg,
-                CtrlLink_Param("mm_tick", 0.5f) / 1000.f, CtrlLink_Param("track_mm", 197.1f) / 1000.f);
+                CtrlLink_Param("mm_tick", 0.5f) / 1000.f, CtrlLink_Param("mm_tick", 0.5f) / 1000.f,
+                CtrlLink_Param("track_mm", 197.1f) / 1000.f);
     static NavState_t last = NAV_FOLLOW;
     static uint16_t last_idx = 0xFFFF, k = 0;
     float d[4];
