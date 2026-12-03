@@ -100,14 +100,16 @@ El USB sirve para depurar en la mesa o cuando el Bluetooth falla. Con el cable p
 
 ## Identificación de la planta (`I,…`)
 
-La pestaña **Planta** de la GUI usa estos comandos; la STM32 genera la entrada (`ident.c`), la aplica en lazo abierto a las dos ruedas (sin rampa ni PI) y guarda 100 muestras/s en RAM (hasta 4000 = 40 s, 48 KB).
+La pestaña **Planta** de la GUI usa estos comandos; la STM32 genera la entrada (`ident.c`), la aplica en lazo abierto a las dos ruedas (sin rampa ni PI) y guarda 100 muestras/s en RAM (hasta 4000 = 40 s, 80 KB): PWM de cada rueda, encoders y yaw.
 
 | Comando | Qué hace |
 |---|---|
 | `I,S,1,u0,x,pre_ms,hold_ms,post_ms,obst` | Escalón u0 → x → u0 |
 | `I,S,2,u0,lo,hi,pre_ms,bit_ms,orden,periodos,binaria,semilla,post_ms,obst` | PRBS (binaria = 1) o APRBS (binaria = 0) entre lo y hi |
+| `I,S,3,base,d1,d2,pre_ms,rampa_ms,dwell_ms,hold_ms,post_ms,dir,obst` | Fishhook (giro δ: izq = base − dir·δ, der = base + dir·δ) |
+| `I,S,4,base,amp,periodo_ms,gap_ms,pre_ms,post_ms,dir,obst` | Doble cambio de carril (seno, recto, seno al revés) |
 | `I,A` | Aborta (guarda lo que lleva) |
 | `I,D` / `I,D,b` | Descarga todo / reenvía el bloque b |
 | `I,Q` | Estado: `IDQ,estado,n` |
 
-Respuestas: `IDS,total_ms`, `IDF,n,motivo` (0 completa, 1 paro, 2 obstáculo, 3 falla), y en la descarga `IDH,n,10,motivo`, `IDP,k,pwm_l,pwm_r` (cuando cambia el PWM), `IDB,b,datos,checksum` (20 muestras, 4 letras cada una con los Δ de los dos encoders) y `IDE,bloques`. Errores: `IDX,mensaje`. La GUI tiene una copia exacta del generador (`control_gui/ident.py`) y una prueba compara las dos.
+Respuestas: `IDS,total_ms`, `IDF,n,motivo` (0 completa, 1 paro, 2 obstáculo, 3 falla), y en la descarga `IDH,n,10,motivo`, `IDB,b,datos,checksum` (8 muestras; por muestra 5 canales × 2 letras con las diferencias de pwm_l, pwm_r, enc_l, enc_r y yaw en centésimas de grado) y `IDE,bloques`. A 9600 baudios se descargan unas 85 muestras por segundo (una prueba de 5 s tarda ~6 s). Errores: `IDX,mensaje`. La GUI tiene una copia exacta del generador (`control_gui/ident.py`) y una prueba compara las dos.

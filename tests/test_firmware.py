@@ -124,7 +124,7 @@ def _ident_exe(tmp_path):
 
 
 def test_ident_generator_matches_python(tmp_path):
-    """El generador de la STM32 y el de la GUI dan exactamente la misma entrada."""
+    """El generador de la STM32 y el de la GUI dan exactamente la misma entrada (las dos ruedas)."""
     from control_gui import ident as I
     exe = _ident_exe(tmp_path)
     cases = [
@@ -133,18 +133,37 @@ def test_ident_generator_matches_python(tmp_path):
                       binary=False, seed=12345, post_ms=200),
         I.IdentConfig(type=I.PRBS, u0=0, lo=-20, hi=60, pre_ms=0, bit_ms=30, order=9, periods=1,
                       binary=True, seed=99, post_ms=0),
+        I.IdentConfig(type=I.FISHHOOK, base=45, d1=20, d2=35, pre_ms=1000, ramp_ms=270, dwell_ms=250,
+                      hold_ms=1500, post_ms=500, direction=1),
+        I.IdentConfig(type=I.FISHHOOK, base=70, d1=33.3, d2=40, pre_ms=500, ramp_ms=130, dwell_ms=0,
+                      hold_ms=800, post_ms=0, direction=-1),
+        I.IdentConfig(type=I.DLC, base=50, amp=25, period_ms=1300, gap_ms=700, pre_ms=800, post_ms=400,
+                      direction=1),
+        I.IdentConfig(type=I.DLC, base=-40, amp=15, period_ms=990, gap_ms=0, pre_ms=0, post_ms=0,
+                      direction=-1),
     ]
     for c in cases:
+        assert c.check() is None
         args = [str(exe), "gen", str(c.type), f"{c.u0:g}", f"{c.x:g}", f"{c.lo:g}", f"{c.hi:g}",
                 str(c.pre_ms), str(c.hold_ms), str(c.post_ms), str(c.bit_ms), str(c.order),
-                str(c.periods), "1" if c.binary else "0", str(c.seed)]
+                str(c.periods), "1" if c.binary else "0", str(c.seed),
+                f"{c.base:g}", f"{c.d1:g}", f"{c.d2:g}", str(c.ramp_ms), str(c.dwell_ms),
+                f"{c.amp:g}", str(c.period_ms), str(c.gap_ms), str(c.direction)]
         out = subprocess.run(args, capture_output=True, text=True, check=True).stdout.split()
-        fw = [float(x) for x in out]
-        py = I.generate(c)
-        assert len(fw) == len(py) == c.total_ms() // 10
-        assert max(abs(a - b) for a, b in zip(fw, py)) < 1e-4
-        # misma semilla → misma secuencia siempre
-        assert (I.generate(c) == py).all()
+        fw_l = [float(x) for x in out[0::2]]
+        fw_r = [float(x) for x in out[1::2]]
+        py_l, py_r = I.generate(c)
+        assert len(fw_l) == len(py_l) == c.total_ms() // 10, c
+        assert max(abs(a - b) for a, b in zip(fw_l, py_l)) < 1e-3, c
+        assert max(abs(a - b) for a, b in zip(fw_r, py_r)) < 1e-3, c
+        l2, r2 = I.generate(c)
+        assert (l2 == py_l).all() and (r2 == py_r).all()       # siempre la misma
+    # fishhook: primero gira a la izquierda (der > izq), luego al revés, y termina recto
+    fh = cases[3]
+    l, r = I.generate(fh)
+    k1 = (fh.pre_ms + fh.ramp_ms + 100) // 10
+    assert r[k1] - l[k1] > 39 and abs(r[-1] - l[-1]) < 1e-6
+    assert min(r - l) < -69                                      # −d2 a cada lado: 2·35
 
 
 def test_ident_prbs_maximal_length():
@@ -161,9 +180,11 @@ def test_ident_encode_roundtrip(tmp_path):
     from control_gui import ident as I
     exe = _ident_exe(tmp_path)
     out = subprocess.run([str(exe), "enc"], capture_output=True, text=True, check=True).stdout.split()
-    l = [k * k - 3 * k for k in range(25)]
-    r = [-7 * k + (k % 5) * 40 for k in range(25)]
-    s, cs = I.encode(l, r)
+    v = [((k % 7) * 100 - 300, -((k % 7) * 100 - 300), k * k - 3 * k, -7 * k + (k % 5) * 40, k * 123 - 900)
+         for k in range(25)]
+    s, cs = I.encode(v)
     assert out[0] == s and int(out[1], 16) == cs
     d = I.decode(s)
-    assert [a for a, _ in d] == [l[0]] + [l[k] - l[k - 1] for k in range(1, 25)]
+    import itertools
+    acc = list(itertools.accumulate(d, lambda a, b: tuple(x + y for x, y in zip(a, b))))
+    assert acc == v

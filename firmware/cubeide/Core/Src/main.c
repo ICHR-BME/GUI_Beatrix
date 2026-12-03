@@ -441,17 +441,17 @@ static void send_mag(void)
 /* ------------------------------------------------------------------ identificación
  * La STM32 genera la entrada (ident.c), la aplica a las dos ruedas en lazo abierto y guarda
  * cada tick el PWM aplicado y los encoders. Luego la GUI la descarga con «I,D». */
-#define IDENT_MAX 4000u                                  /* 40 s a 100 Hz, 48 KB de RAM */
-typedef struct { int16_t pl, pr; int32_t el, er; } IdSample;
+#define IDENT_MAX 4000u                                  /* 40 s a 100 Hz, 80 KB de RAM */
+typedef struct { int32_t v[IDENT_CH]; } IdSample;      /* pwm_l, pwm_r, enc_l, enc_r, yaw (0.01°) */
 static IdSample  id_log[IDENT_MAX];
 static Ident_t   id_gen;
 static uint8_t   id_state = 0;                           /* 0 sin datos, 1 corriendo, 2 datos */
 static uint8_t   id_reason = 0, id_obst = 1;
 static uint32_t  id_n = 0, id_total = 0;
-static int32_t   id_base_l = 0, id_base_r = 0;
+static int32_t   id_base_l = 0, id_base_r = 0, id_base_yaw = 0;
 /* descarga */
 static uint8_t   id_dump = 0, id_hdr = 0;
-static uint32_t  id_scan = 0, id_blk = 0, id_blk_end = 0;
+static uint32_t  id_blk = 0;
 static int32_t   id_single = -1;
 
 static void id_finish(uint8_t reason)
@@ -468,15 +468,16 @@ static void id_finish(uint8_t reason)
 static void id_step(void)                                /* cada tick mientras corre */
 {
     if (id_obst && front_blocked()) { id_finish(2); return; }
-    const float u = Ident_Next(&id_gen);
-    const float raw = (float)lroundf(u * PWM_MAX / 100.f);
+    float ul, ur;
+    Ident_Next(&id_gen, &ul, &ur);
     id_raw = 1;
-    motor_out(raw, raw);
+    motor_out((float)lroundf(ul * PWM_MAX / 100.f), (float)lroundf(ur * PWM_MAX / 100.f));
     IdSample *sm = &id_log[id_n];
-    sm->pl = (int16_t)pwm_l;
-    sm->pr = (int16_t)pwm_r;
-    sm->el = enc_l - id_base_l;
-    sm->er = enc_r - id_base_r;
+    sm->v[0] = (int32_t)pwm_l;
+    sm->v[1] = (int32_t)pwm_r;
+    sm->v[2] = enc_l - id_base_l;
+    sm->v[3] = enc_r - id_base_r;
+    sm->v[4] = isnan(yaw_deg) ? 0 : (int32_t)lroundf(yaw_deg * 100.f) - id_base_yaw;
     if (++id_n >= id_total || id_n >= IDENT_MAX) id_finish(0);
 }
 
@@ -487,9 +488,6 @@ static void id_start_dump(int32_t single)
     id_hdr = single < 0 ? 0 : 1;
     id_single = single;
     id_blk = single < 0 ? 0u : (uint32_t)single;
-    id_scan = id_blk * IDENT_BLOCK;
-    id_blk_end = id_scan + IDENT_BLOCK;
-    if (id_blk_end > id_n) id_blk_end = id_n;
 }
 
 /* manda la siguiente línea de la descarga; se llama en el lazo principal */
@@ -510,31 +508,16 @@ static void id_dump_poll(void)
             id_dump = 0;
             return;
         }
-        /* primero los cambios de PWM de este bloque */
-        uint8_t sent = 0;
-        while (id_scan < id_blk_end) {
-            const uint32_t k = id_scan++;
-            if (k == 0 || id_log[k].pl != id_log[k - 1].pl || id_log[k].pr != id_log[k - 1].pr) {
-                snprintf(b, sizeof b, "IDP,%lu,%d,%d", (unsigned long)k, id_log[k].pl, id_log[k].pr);
-                CtrlLink_Print(b);
-                sent = 1;
-                break;
-            }
-        }
-        if (sent) continue;
-        /* luego el bloque de encoders */
-        int32_t el[IDENT_BLOCK], er[IDENT_BLOCK];
-        const uint32_t k0 = id_blk * IDENT_BLOCK, cnt = id_blk_end - k0;
-        for (uint32_t j = 0; j < cnt; j++) { el[j] = id_log[k0 + j].el; er[j] = id_log[k0 + j].er; }
-        const int32_t pl = k0 ? id_log[k0 - 1].el : 0, pr = k0 ? id_log[k0 - 1].er : 0;
-        char enc[4 * IDENT_BLOCK + 1];
-        const uint8_t cs = Ident_Encode(el, er, cnt, pl, pr, enc);
+        const uint32_t k0 = id_blk * IDENT_BLOCK;
+        uint32_t cnt = id_n - k0;
+        if (cnt > IDENT_BLOCK) cnt = IDENT_BLOCK;
+        static const int32_t zero[IDENT_CH] = {0};
+        const int32_t *prev = k0 ? id_log[k0 - 1].v : zero;
+        char enc[2 * IDENT_CH * IDENT_BLOCK + 1];
+        const uint8_t cs = Ident_Encode((const int32_t (*)[IDENT_CH])&id_log[k0].v, cnt, prev, enc);
         snprintf(b, sizeof b, "IDB,%lu,%s,%02X", (unsigned long)id_blk, enc, cs);
         CtrlLink_Print(b);
         id_blk++;
-        id_scan = id_blk * IDENT_BLOCK;
-        id_blk_end = id_scan + IDENT_BLOCK;
-        if (id_blk_end > id_n) id_blk_end = id_n;
     }
 }
 
@@ -569,6 +552,17 @@ void CtrlLink_OnCommand(const char *line)
             c.order = (uint8_t)a[6]; c.periods = (uint8_t)a[7]; c.binary = a[8] > 0.5f;
             c.seed = (uint32_t)a[9]; c.post_ms = (uint32_t)a[10];
             id_obst = a[11] > 0.5f;
+        } else if (c.type == IDENT_FISHHOOK && na >= 11) {
+            c.base = a[1]; c.d1 = a[2]; c.d2 = a[3];
+            c.pre_ms = (uint32_t)a[4]; c.ramp_ms = (uint32_t)a[5]; c.dwell_ms = (uint32_t)a[6];
+            c.hold_ms = (uint32_t)a[7]; c.post_ms = (uint32_t)a[8];
+            c.dir = a[9] < 0.f ? -1 : 1;
+            id_obst = a[10] > 0.5f;
+        } else if (c.type == IDENT_DLC && na >= 9) {
+            c.base = a[1]; c.amp = a[2]; c.period_ms = (uint32_t)a[3]; c.gap_ms = (uint32_t)a[4];
+            c.pre_ms = (uint32_t)a[5]; c.post_ms = (uint32_t)a[6];
+            c.dir = a[7] < 0.f ? -1 : 1;
+            id_obst = a[8] > 0.5f;
         } else {
             CtrlLink_Print("IDX,I,S: faltan valores");
             return;
@@ -589,6 +583,7 @@ void CtrlLink_OnCommand(const char *line)
         id_dump = 0;
         id_base_l = enc_l;
         id_base_r = enc_r;
+        id_base_yaw = isnan(yaw_deg) ? 0 : (int32_t)lroundf(yaw_deg * 100.f);
         id_state = 1;
         snprintf(buf, sizeof buf, "IDS,%lu", (unsigned long)(id_total * IDENT_TICK_MS));
         CtrlLink_Print(buf);

@@ -353,14 +353,23 @@ class DemoPlant:
                 cfg = ID.IdentConfig(type=ID.PRBS, u0=a[1], lo=a[2], hi=a[3], pre_ms=int(a[4]),
                                      bit_ms=int(a[5]), order=int(a[6]), periods=int(a[7]),
                                      binary=a[8] > 0.5, seed=int(a[9]), post_ms=int(a[10]))
+            elif a and int(a[0]) == ID.FISHHOOK and len(a) >= 11:
+                cfg = ID.IdentConfig(type=ID.FISHHOOK, base=a[1], d1=a[2], d2=a[3], pre_ms=int(a[4]),
+                                     ramp_ms=int(a[5]), dwell_ms=int(a[6]), hold_ms=int(a[7]),
+                                     post_ms=int(a[8]), direction=-1 if a[9] < 0 else 1)
+            elif a and int(a[0]) == ID.DLC and len(a) >= 9:
+                cfg = ID.IdentConfig(type=ID.DLC, base=a[1], amp=a[2], period_ms=int(a[3]),
+                                     gap_ms=int(a[4]), pre_ms=int(a[5]), post_ms=int(a[6]),
+                                     direction=-1 if a[7] < 0 else 1)
             else:
                 return "IDX,I,S: faltan valores"
             err = cfg.check()
             if err:
                 return "IDX," + err
-            self.id_u = [float(x) for x in ID.generate(cfg)]
+            ul, ur = ID.generate(cfg)
+            self.id_u = list(zip(ul.tolist(), ur.tolist()))
             self.id_log, self.id_state, self.id_acc = [], 1, 0.0
-            self.id_vl = self.id_vr = self.id_el = self.id_er = 0.0
+            self.id_vl = self.id_vr = self.id_el = self.id_er = self.id_yaw = 0.0
             return f"IDS,{cfg.total_ms()}"
         if sub == "A":
             if self.id_state == 1:
@@ -378,12 +387,8 @@ class DemoPlant:
                 self.events.append(f"IDH,{n},{ID.TICK_MS},{self.id_reason}")
             for b in blocks:
                 k0, k1 = b * ID.BLOCK, min(n, (b + 1) * ID.BLOCK)
-                for k in range(k0, k1):
-                    if k == 0 or self.id_log[k][:2] != self.id_log[k - 1][:2]:
-                        self.events.append(f"IDP,{k},{self.id_log[k][0]},{self.id_log[k][1]}")
-                prev = self.id_log[k0 - 1][2:] if k0 else (0, 0)
-                s, cs = ID.encode([r[2] for r in self.id_log[k0:k1]], [r[3] for r in self.id_log[k0:k1]],
-                                  prev[0], prev[1])
+                prev = self.id_log[k0 - 1] if k0 else None
+                s, cs = ID.encode(self.id_log[k0:k1], prev)
                 if random.random() < 0.03 and not a:      # demo: a veces se pierde un bloque
                     continue
                 self.events.append(f"IDB,{b},{s},{cs:02X}")
@@ -403,7 +408,8 @@ class DemoPlant:
             if k >= len(self.id_u):
                 self._ident_finish(0)
                 return
-            raw = int(ID.pct_to_raw(self.id_u[k]))
+            raw_l = int(ID.pct_to_raw(self.id_u[k][0]))
+            raw_r = int(ID.pct_to_raw(self.id_u[k][1]))
             h = ID.TICK_MS / 1000
 
             def target(p, gain):                         # zona muerta de 12 %, 650 mm/s a tope
@@ -411,12 +417,14 @@ class DemoPlant:
                 if abs(pct) < 12:
                     return 0.0
                 return math.copysign((abs(pct) - 12) / 88 * gain, pct)
-            self.id_vl += h * (target(raw, 650) - self.id_vl) / 0.12
-            self.id_vr += h * (target(raw, 620) - self.id_vr) / 0.14
+            self.id_vl += h * (target(raw_l, 650) - self.id_vl) / 0.12
+            self.id_vr += h * (target(raw_r, 620) - self.id_vr) / 0.14
             mm = ID.mm_per_tick(493.8, 102)
             self.id_el += self.id_vl * h / mm + random.gauss(0, 0.3)
             self.id_er += self.id_vr * h / mm + random.gauss(0, 0.3)
-            self.id_log.append((raw, raw, int(self.id_el), int(self.id_er)))
+            # las ruedas traseras patinan: el robot gira ~70 % de lo que dicen los encoders
+            self.id_yaw += math.degrees(0.7 * (self.id_vr - self.id_vl) / 197.1 * h) + random.gauss(0, 0.02)
+            self.id_log.append((raw_l, raw_r, int(self.id_el), int(self.id_er), int(round(self.id_yaw * 100))))
 
     def step(self, dt: float) -> tuple[float, float, float]:
         self.t += dt

@@ -1,4 +1,5 @@
-"""Pestaña «Planta»: pruebas de identificación (escalón y PRBS/APRBS) corridas en la STM32.
+"""Pestaña «Planta»: pruebas en la STM32 — identificación (escalón, PRBS/APRBS) y maniobras de
+giro (fishhook, doble cambio de carril).
 
 La STM32 genera la entrada, la aplica en lazo abierto a las dos ruedas y guarda 100 muestras
 por segundo en RAM; al terminar la GUI la descarga (aunque se haya caído el Bluetooth a media
@@ -18,7 +19,6 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDoubleSpinBox, QGridLayout
 
 from . import ident as ID
 from . import storage
-from . import theme as T
 from .ui_common import Segmented, button, card, faint, legend, muted, scrollable, style_plot
 
 REP_COLORS = ["#7aa2f7", "#9ece6a", "#e0af68", "#f7768e", "#bb9af7", "#7dcfff"]
@@ -77,7 +77,10 @@ class IdentTab(QWidget):
         fv.setSpacing(10)
 
         c1, l1 = card("Prueba")
-        self.kind = Segmented(["Escalón", "PRBS"])
+        self.kind = Segmented(["Escalón", "PRBS", "Fishhook", "Doble carril"],
+                              ["PWM → velocidad: escalón", "PWM → velocidad: secuencia pseudoaleatoria",
+                               "Giro: vuelta a un lado y luego fuerte al otro",
+                               "Giro: cambio de carril y regreso (seno)"])
         self.kind.changed.connect(self._kind_changed)
         l1.addWidget(self.kind)
         g = QGridLayout()
@@ -96,8 +99,19 @@ class IdentTab(QWidget):
         self.seed = _ispin(1, 999999, 12345)
         self.levels = QComboBox()
         self.levels.addItems(["Aleatorios entre x y y (APRBS)", "Solo x y y (PRBS binaria)"])
+        self.base = _dspin(-100, 100, 40, 5, 1, " %")
+        self.d1 = _dspin(0.5, 100, 20, 5, 1, " %")
+        self.d2 = _dspin(0.5, 100, 30, 5, 1, " %")
+        self.ramp = _ispin(10, 5000, 300, 10, " ms")
+        self.dwell = _ispin(0, 5000, 250, 50, " ms")
+        self.fhold = _ispin(10, 20000, 2000, 100, " ms")
+        self.amp = _dspin(0.5, 100, 20, 5, 1, " %")
+        self.period = _ispin(100, 10000, 1500, 100, " ms")
+        self.gap = _ispin(0, 10000, 1000, 100, " ms")
+        self.side = QComboBox()
+        self.side.addItems(["Izquierda primero", "Derecha primero"])
         rows = [
-            ("PWM inicial y final", self.u0, "both"),
+            ("PWM inicial y final", self.u0, "single"),
             ("PWM del escalón (x)", self.x, "step"),
             ("Duración del escalón", self.hold, "step"),
             ("PWM mínimo (x)", self.lo, "prbs"),
@@ -107,8 +121,18 @@ class IdentTab(QWidget):
             ("Orden (bits = 2ⁿ − 1)", self.order, "prbs"),
             ("Periodos", self.periods, "prbs"),
             ("Semilla", self.seed, "prbs"),
-            ("Tiempo antes", self.pre, "both"),
-            ("Tiempo después", self.post, "both"),
+            ("PWM de avance", self.base, "man"),
+            ("Primer giro (δ₁)", self.d1, "fish"),
+            ("Contragiro (δ₂)", self.d2, "fish"),
+            ("Rampa hasta δ₁", self.ramp, "fish"),
+            ("Espera en δ₁ (dwell)", self.dwell, "fish"),
+            ("Sostener δ₂", self.fhold, "fish"),
+            ("Amplitud del giro", self.amp, "dlc"),
+            ("Duración de cada cambio", self.period, "dlc"),
+            ("Recto entre cambios", self.gap, "dlc"),
+            ("Lado", self.side, "man"),
+            ("Tiempo antes", self.pre, "all"),
+            ("Tiempo después", self.post, "all"),
         ]
         self._rows = []
         for i, (lab, w, kind) in enumerate(rows):
@@ -121,6 +145,8 @@ class IdentTab(QWidget):
         l1.addLayout(g)
         self.dur = faint("")
         l1.addWidget(self.dur)
+        self.kind_note = faint("")
+        l1.addWidget(self.kind_note)
         fv.addWidget(c1)
 
         c2, l2 = card("Repeticiones")
@@ -176,18 +202,27 @@ class IdentTab(QWidget):
         # ---------------- gráficas
         right = QVBoxLayout()
         right.setSpacing(10)
-        pc, pl = card("Entrada (PWM a las dos ruedas)")
+        pc, pl = card("Entrada (PWM de cada rueda)")
         self.p_in = pg.PlotWidget()
         style_plot(self.p_in.getPlotItem(), "PWM (%)", "t (s)")
-        self.c_in = self.p_in.plot(pen=pg.mkPen(T.ACCENT, width=2), stepMode=None)
+        legend(self.p_in.getPlotItem())
+        self.c_in_l = self.p_in.plot(pen=pg.mkPen(REP_COLORS[0], width=2), name="izq.")
+        self.c_in_r = self.p_in.plot(pen=pg.mkPen(REP_COLORS[1], width=2, style=pg.QtCore.Qt.DashLine),
+                                     name="der.")
         pl.addWidget(self.p_in)
         right.addWidget(pc, 2)
-        rc, rl = card("Respuesta (velocidad de rueda)")
+        self.out_card, rl = card("Respuesta")
+        orow = QHBoxLayout()
         self.p_out = pg.PlotWidget()
         style_plot(self.p_out.getPlotItem(), "mm/s", "t (s)")
         legend(self.p_out.getPlotItem())
-        rl.addWidget(self.p_out)
-        right.addWidget(rc, 3)
+        orow.addWidget(self.p_out, 3)
+        self.p_xy = pg.PlotWidget()
+        style_plot(self.p_xy.getPlotItem(), "y (m)", "x (m)")
+        self.p_xy.setAspectLocked(True)
+        orow.addWidget(self.p_xy, 2)
+        rl.addLayout(orow)
+        right.addWidget(self.out_card, 3)
         root.addLayout(right, 1)
 
         self.timer = QTimer(self, interval=500, timeout=self._tick)
@@ -197,36 +232,56 @@ class IdentTab(QWidget):
 
     # ------------------------------------------------ configuración
     def config(self) -> ID.IdentConfig:
-        step = self._kind == 0
+        kind = (ID.STEP, ID.PRBS, ID.FISHHOOK, ID.DLC)[self._kind]
         return ID.IdentConfig(
-            type=ID.STEP if step else ID.PRBS, u0=self.u0.value(), x=self.x.value(),
-            lo=self.lo.value(), hi=self.hi.value(), pre_ms=self.pre.value(), hold_ms=self.hold.value(),
+            type=kind, u0=self.u0.value(), x=self.x.value(),
+            lo=self.lo.value(), hi=self.hi.value(), pre_ms=self.pre.value(),
+            hold_ms=self.fhold.value() if kind == ID.FISHHOOK else self.hold.value(),
             post_ms=self.post.value(), bit_ms=self.bit.value(), order=self.order.value(),
             periods=self.periods.value(), binary=self.levels.currentIndex() == 1, seed=self.seed.value(),
-            stop_on_obstacle=self.obst.isChecked())
+            stop_on_obstacle=self.obst.isChecked(), base=self.base.value(), d1=self.d1.value(),
+            d2=self.d2.value(), ramp_ms=self.ramp.value(), dwell_ms=self.dwell.value(),
+            amp=self.amp.value(), period_ms=self.period.value(), gap_ms=self.gap.value(),
+            direction=1 if self.side.currentIndex() == 0 else -1)
 
     def _kind_changed(self, i: int = 0) -> None:
         self._kind = i
         self.kind.set(i)
-        step = i == 0
+        show = {0: {"all", "single", "step"}, 1: {"all", "single", "prbs"},
+                2: {"all", "man", "fish"}, 3: {"all", "man", "dlc"}}[i]
         for ql, w, kind in self._rows:
-            vis = kind == "both" or (kind == "step") == step
-            ql.setVisible(vis)
-            w.setVisible(vis)
+            ql.setVisible(kind in show)
+            w.setVisible(kind in show)
+        self.kind_note.setText([
+            "Mismo PWM a las dos ruedas: identifica PWM → velocidad.",
+            "Mismo PWM a las dos ruedas: identifica PWM → velocidad.",
+            "Giro δ = diferencia de PWM: izq = avance − δ, der = avance + δ. Avanza recto, gira a δ₁, "
+            "espera, gira al otro lado hasta δ₂ con la misma rapidez, sostiene y regresa a recto.",
+            "Giro δ = diferencia de PWM. Un periodo de seno = un cambio de carril; luego recto y el "
+            "seno al revés para regresar al carril original (lazo abierto, sin conos).",
+        ][i])
+        is_man = i >= 2
+        self.out_card.title.setText("Respuesta: giro (°/s)" if is_man else "Respuesta: velocidad de rueda")
+        self.p_xy.setVisible(is_man)
+        self.p_out.getPlotItem().setLabel("left", "°/s" if is_man else "mm/s")
         self._update_preview()
 
     def _update_preview(self, *_a) -> None:
         cfg = self.config()
         err = cfg.check()
+        warn = cfg.warning()
         total = cfg.total_ms() / 1000
         self.dur.setText(f"Dura {total:.2f} s · {cfg.total_ms() // ID.TICK_MS} muestras"
-                         + (f"  ⚠ {err}" if err else f"  (máx. {ID.MAX_SAMPLES * ID.TICK_MS / 1000:.0f} s)"))
+                         + (f"  ⚠ {err}" if err else f"  (máx. {ID.MAX_SAMPLES * ID.TICK_MS / 1000:.0f} s)")
+                         + (f"  ⚠ {warn}" if warn and not err else ""))
         if err:
-            self.c_in.setData([], [])
+            self.c_in_l.setData([], [])
+            self.c_in_r.setData([], [])
             return
-        u = ID.generate(cfg)
-        t = np.arange(len(u)) * ID.TICK_MS / 1000
-        self.c_in.setData(t, u)
+        ul, ur = ID.generate(cfg)
+        t = np.arange(len(ul)) * ID.TICK_MS / 1000
+        self.c_in_l.setData(t, ul)
+        self.c_in_r.setData(t, ur)
 
     # ------------------------------------------------ flujo
     def _buttons(self) -> None:
@@ -261,6 +316,7 @@ class IdentTab(QWidget):
         self.folder = ID.new_folder(Path(storage.data_dir()), cfg)
         self.out.setText(str(self.folder))
         self.p_out.clear()
+        self.p_xy.clear()
         legend(self.p_out.getPlotItem())
         self.ctx.log("sys", f"Identificación: {cfg.describe()} × {self.reps_total}. Datos en {self.folder}")
         self.next_rep()
@@ -355,14 +411,14 @@ class IdentTab(QWidget):
         p = self.ctx.params_tab
         mm_l = ID.mm_per_tick(p.value("cpr_l", 493.87), p.value("wheel_mm", 102))
         mm_r = ID.mm_per_tick(p.value("cpr_r", 493.69), p.value("wheel_mm", 102))
-        rows = ID.to_rows(self.rep, self.dl, mm_l, mm_r)
+        rows = ID.to_rows(self.rep, self.dl, mm_l, mm_r, p.value("track_mm", 197.1))
         name = f"rep{self.rep:02d}.csv"
         ID.write_csv(self.folder / name, rows)
         self.all_rows = [r for r in self.all_rows if r[0] != self.rep] + rows
         ID.write_csv(self.folder / "todas.csv", self.all_rows)
         self.rep_info = [r for r in self.rep_info if r["rep"] != self.rep]
         self.rep_info.append({"rep": self.rep, "n": self.dl.n, "reason": self.dl.reason, "file": name})
-        params = {k: p.value(k, 0) for k in ("cpr_l", "cpr_r", "wheel_mm")}
+        params = {k: p.value(k, 0) for k in ("cpr_l", "cpr_r", "wheel_mm", "track_mm")}
         ID.write_info(self.folder, self.cfg, params, self.rep_info)
         self._plot_rep(rows)
         self.prog.setValue(1000)
@@ -378,6 +434,13 @@ class IdentTab(QWidget):
     def _plot_rep(self, rows: list[list]) -> None:
         t = [r[1] for r in rows]
         col = REP_COLORS[(self.rep - 1) % len(REP_COLORS)]
+        if self.cfg.is_maneuver():
+            self.p_out.plot(t, [r[10] for r in rows], pen=pg.mkPen(col, width=2), name=f"IMU rep {self.rep}")
+            if self.rep == 1:
+                self.p_out.plot(t, [r[11] for r in rows], pen=pg.mkPen(col, width=1, style=pg.QtCore.Qt.DashLine),
+                                name="ruedas")
+            self.p_xy.plot([r[12] / 1000 for r in rows], [r[13] / 1000 for r in rows], pen=pg.mkPen(col, width=2))
+            return
         self.p_out.plot(t, [r[8] for r in rows], pen=pg.mkPen(col, width=2), name=f"v rep {self.rep}")
         if self.rep == 1:
             self.p_out.plot(t, [r[6] for r in rows], pen=pg.mkPen(col, width=1, style=pg.QtCore.Qt.DashLine),

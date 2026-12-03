@@ -255,7 +255,7 @@ def parse_event(line: str) -> tuple | None:
         return ("info", s[5:].strip() if len(s) > 5 else "")
     if up[:4] == "IDX,":                                   # error de una prueba de identificación
         return ("ident", "IDX", [s[4:].strip()])
-    if up[:4] in ("IDS,", "IDF,", "IDQ,", "IDH,", "IDP,", "IDB,", "IDE,"):
+    if up[:4] in ("IDS,", "IDF,", "IDQ,", "IDH,", "IDB,", "IDE,"):
         parts = s.split(",")
         return ("ident", parts[0].strip().upper(), [p.strip() for p in parts[1:]])
     if up.startswith("MAGCAL,"):

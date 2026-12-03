@@ -1,5 +1,6 @@
 /* ident.c — ver ident.h */
 #include "ident.h"
+#include <math.h>
 #include <stddef.h>
 
 static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -35,9 +36,25 @@ static uint32_t prbs_bits(const IdentCfg_t *c)
     return ((1u << c->order) - 1u) * c->periods;
 }
 
+void Ident_FishhookTimes(const IdentCfg_t *c, uint32_t t[5])
+{
+    const float d1 = c->d1 > 0.f ? c->d1 : 1.f;
+    t[0] = c->ramp_ms;
+    t[1] = c->dwell_ms;
+    t[2] = (uint32_t)lroundf((float)c->ramp_ms * (c->d1 + c->d2) / d1);
+    t[3] = c->hold_ms;
+    t[4] = (uint32_t)lroundf((float)c->ramp_ms * c->d2 / d1);
+}
+
 uint32_t Ident_TotalMs(const IdentCfg_t *c)
 {
     if (c->type == IDENT_STEP) return c->pre_ms + c->hold_ms + c->post_ms;
+    if (c->type == IDENT_FISHHOOK) {
+        uint32_t t[5];
+        Ident_FishhookTimes(c, t);
+        return c->pre_ms + t[0] + t[1] + t[2] + t[3] + t[4] + c->post_ms;
+    }
+    if (c->type == IDENT_DLC) return c->pre_ms + 2u * c->period_ms + c->gap_ms + c->post_ms;
     return c->pre_ms + prbs_bits(c) * c->bit_ms + c->post_ms;
 }
 
@@ -54,8 +71,18 @@ const char *Ident_Check(const IdentCfg_t *c, uint32_t max_samples)
         if (c->order < 5 || c->order > 10) return "orden de la PRBS: 5 a 10";
         if (c->periods < 1) return "periodos >= 1";
         if (c->bit_ms < IDENT_TICK_MS || c->bit_ms % IDENT_TICK_MS) return "bit_ms: multiplo de 10";
+    } else if (c->type == IDENT_FISHHOOK || c->type == IDENT_DLC) {
+        if (bad_pct(c->base)) return "PWM de avance fuera de -100..100";
+        if (c->type == IDENT_FISHHOOK) {
+            if (!(c->d1 > 0.f && c->d1 <= 100.f) || !(c->d2 > 0.f && c->d2 <= 100.f))
+                return "giros del fishhook entre 0 y 100";
+            if (c->ramp_ms < IDENT_TICK_MS) return "rampa del fishhook muy corta";
+        } else {
+            if (!(c->amp > 0.f && c->amp <= 100.f)) return "amplitud entre 0 y 100";
+            if (c->period_ms < 100u) return "periodo del cambio de carril muy corto";
+        }
     } else {
-        return "tipo: 1 escalon, 2 PRBS";
+        return "tipo: 1 escalon, 2 PRBS, 3 fishhook, 4 doble carril";
     }
     if (Ident_TotalMs(c) / IDENT_TICK_MS > max_samples) return "prueba muy larga para la RAM";
     return NULL;
@@ -74,12 +101,39 @@ void Ident_Init(Ident_t *s, const IdentCfg_t *c)
     s->level = c->u0;
 }
 
-float Ident_Next(Ident_t *s)
+static float clamp100(float v) { return v > 100.f ? 100.f : (v < -100.f ? -100.f : v); }
+
+/* giro de la maniobra en el instante tt (ms desde que termina pre) */
+static float maneuver_delta(const IdentCfg_t *c, uint32_t tt)
+{
+    if (c->type == IDENT_FISHHOOK) {
+        uint32_t t[5];
+        Ident_FishhookTimes(c, t);
+        if (tt < t[0]) return c->d1 * (float)tt / (float)t[0];
+        tt -= t[0];
+        if (tt < t[1]) return c->d1;
+        tt -= t[1];
+        if (tt < t[2]) return c->d1 - (c->d1 + c->d2) * (float)tt / (float)t[2];
+        tt -= t[2];
+        if (tt < t[3]) return -c->d2;
+        tt -= t[3];
+        if (tt < t[4]) return -c->d2 * (1.f - (float)tt / (float)t[4]);
+        return 0.f;
+    }
+    /* doble carril */
+    const float w = 6.28318531f / (float)c->period_ms;
+    if (tt < c->period_ms) return c->amp * sinf(w * (float)tt);
+    tt -= c->period_ms;
+    if (tt < c->gap_ms) return 0.f;
+    tt -= c->gap_ms;
+    if (tt < c->period_ms) return -c->amp * sinf(w * (float)tt);
+    return 0.f;
+}
+
+static float single_input(Ident_t *s, uint32_t t)
 {
     const IdentCfg_t *c = &s->c;
-    const uint32_t t = s->t_ms;
     float u = c->u0;
-    s->t_ms += IDENT_TICK_MS;
     if (t < c->pre_ms) return u;
     const uint32_t tt = t - c->pre_ms;
     if (c->type == IDENT_STEP) {
@@ -103,25 +157,38 @@ float Ident_Next(Ident_t *s)
     return s->level;
 }
 
-uint8_t Ident_Encode(const int32_t *enc_l, const int32_t *enc_r, uint32_t n,
-                     int32_t prev_l, int32_t prev_r, char *out)
+void Ident_Next(Ident_t *s, float *ul, float *ur)
+{
+    const IdentCfg_t *c = &s->c;
+    const uint32_t t = s->t_ms;
+    s->t_ms += IDENT_TICK_MS;
+    if (c->type == IDENT_FISHHOOK || c->type == IDENT_DLC) {
+        const float d = t < c->pre_ms ? 0.f : (float)(c->dir < 0 ? -1 : 1) * maneuver_delta(c, t - c->pre_ms);
+        *ul = clamp100(c->base - d);
+        *ur = clamp100(c->base + d);
+        return;
+    }
+    *ul = *ur = single_input(s, t);
+}
+
+uint8_t Ident_Encode(const int32_t (*v)[IDENT_CH], uint32_t n, const int32_t *prev, char *out)
 {
     uint32_t sum = 0;
+    int32_t p[IDENT_CH];
     char *o = out;
+    for (uint32_t j = 0; j < IDENT_CH; j++) p[j] = prev[j];
     for (uint32_t k = 0; k < n; k++) {
-        int32_t d[2] = { enc_l[k] - prev_l, enc_r[k] - prev_r };
-        prev_l = enc_l[k];
-        prev_r = enc_r[k];
-        for (int j = 0; j < 2; j++) {
-            int32_t v = d[j];
-            if (v > 2047) v = 2047;
-            if (v < -2048) v = -2048;
-            const uint32_t u = (uint32_t)(v + 2048);
+        for (uint32_t j = 0; j < IDENT_CH; j++) {
+            int32_t d = v[k][j] - p[j];
+            p[j] = v[k][j];
+            if (d > 2047) d = 2047;
+            if (d < -2048) d = -2048;
+            const uint32_t u = (uint32_t)(d + 2048);
             *o++ = B64[(u >> 6) & 63u];
             *o++ = B64[u & 63u];
         }
     }
     *o = '\0';
-    for (char *p = out; p < o; p++) sum += (uint8_t)*p;
+    for (char *q = out; q < o; q++) sum += (uint8_t)*q;
     return (uint8_t)(sum & 0xFFu);
 }

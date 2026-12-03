@@ -231,6 +231,8 @@ Los dos íconos a la derecha de los botones de reproducción:
 
 ## 7. Pestaña Planta (identificación)
 
+Cuatro pruebas: **Escalón** y **PRBS** para identificar la planta PWM → velocidad, y **Fishhook** y **Doble carril** para revisar cómo gira el robot.
+
 Pruebas para identificar la planta **PWM → velocidad de rueda**. Las corre la STM32 sola, en lazo abierto y con el mismo PWM en las dos ruedas: genera la entrada, guarda 100 muestras por segundo en su RAM (hasta 40 s) y al terminar la GUI las descarga. Si el Bluetooth se cae a media prueba los datos no se pierden: reconecta y pulsa **Volver a descargar**.
 
 **Escalón**: PWM inicial → **x** durante la duración del escalón → PWM inicial otra vez.
@@ -240,10 +242,16 @@ Pruebas para identificar la planta **PWM → velocidad de rueda**. Las corre la 
 - *Solo x y y*: PRBS binaria clásica.
 - Con la misma **semilla** la secuencia es idéntica en cada repetición y en cada corrida. La gráfica de arriba muestra exactamente lo que se va a aplicar.
 
+**Fishhook** y **Doble carril** (maniobras de giro, en lazo abierto). El giro δ es una diferencia de PWM: rueda izquierda = avance − δ, derecha = avance + δ (con *Lado* = derecha primero se invierte).
+- *Fishhook*: avanza recto, gira hasta δ₁ en la *rampa*, espera el *dwell*, gira al lado contrario hasta δ₂ con la misma rapidez, lo sostiene y regresa a recto. Muestra qué tan rápido responde el giro y si el robot patina cuando se le pide mucho.
+- *Doble carril*: un periodo de seno (cambio de carril), un tramo recto y el seno al revés para volver al carril original. Sin control de rumbo el robot normalmente **no** vuelve exacto: esa diferencia es lo que luego corrige el lazo externo con el giroscopio.
+- La gráfica de respuesta compara el giro medido por el **IMU** (°/s) contra el que dicen las **ruedas** ((v_der − v_izq) / vía). Si el de las ruedas es mayor, las ruedas patinan. A la derecha se dibuja la trayectoria estimada (x, y).
+- Si avance + δ pasa de 100 %, la rueda exterior se recorta (aparece un aviso).
+
 **Repeticiones**: corre la misma prueba N veces. Con *Pausar entre repeticiones* espera a que regreses el robot y pulses **Continuar**; si no, espera el descanso y sigue sola. *Detener si hay obstáculo enfrente* corta la prueba si algo queda a menos de `d_stop` (los datos hasta ahí sí se guardan).
 
 **Archivos** (en `Documentos/Beatrix/identificacion/<fecha>_<prueba>/`):
-- `repNN.csv` por repetición y `todas.csv` con todas, columnas `rep, t_s, pwm_l_pct, pwm_r_pct, enc_l, enc_r, vel_l_mm_s, vel_r_mm_s, v_long_mm_s`.
+- `repNN.csv` por repetición y `todas.csv` con todas, columnas `rep, t_s, pwm_l_pct, pwm_r_pct, enc_l, enc_r, vel_l_mm_s, vel_r_mm_s, v_long_mm_s, yaw_deg, yaw_rate_dps, yaw_rate_enc_dps, x_mm, y_mm` (yaw del IMU; + = izquierda).
 - `info.txt` con la configuración, el comando exacto y cómo cargarlo en MATLAB.
 - Las velocidades salen de los encoders por diferencia centrada (±10 ms) con `cpr_l`, `cpr_r` y `wheel_mm` de Parámetros; `v_long_mm_s` es el promedio de las dos.
 
