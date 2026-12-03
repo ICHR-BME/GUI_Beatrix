@@ -162,10 +162,13 @@ def test_pins_default_and_errors():
     res = PN.validate(cfg)
     assert res["ENC_R_A"].periph.startswith("TIM1") and res["ENC_L_B"].periph.startswith("TIM3")
     assert res["BT_TX"].periph == "USART3" and res["IMU_SCL"].periph == "I2C1"
-    # cableado real: el ECHO de US2 en D13 (PA5) no tolera 5 V -> único error
-    assert PN.summary(res)[0] == 1 and res["US2_ECHO"].level == "err"
+    # cableado real: el ECHO de US2 en D13 (PA5) no tolera 5 V y comparte EXTI5 con US1
+    assert PN.summary(res)[0] == 2 and res["US2_ECHO"].level == "err" and res["US1_ECHO"].level == "err"
     assert res["US1_ECHO"].periph == "EXTI5"                        # TIM3 ya es del encoder
-    assert res["US3_ECHO"].periph.startswith("TIM2_CH3")
+    assert res["US3_ECHO"].periph == "EXTI10"                       # TIM2 ya es del PWM
+    assert res["MOT_L_PWM"].periph == "TIM2_CH1 PWM" and res["MOT_R_PWM"].periph == "TIM2_CH2 PWM"
+    cfg.get("US2_ECHO").pin = "PC8"                                 # la salida recomendada
+    assert PN.summary(PN.validate(cfg))[0] == 0
     assert cfg.us_position == {"US1": "FR", "US2": "R", "US3": "FL", "US4": "L"}
     cfg.get("IMU_SCL").pin, cfg.get("IMU_SDA").pin = "PB9", "PB8"   # invertidos
     cfg.get("ENC_L_B").pin = "PA8"                                  # duplicado con ENC_R_A
@@ -295,6 +298,8 @@ def test_pins_v1_file_migrates_to_current_wiring():
     assert cfg.get("US1_ECHO").pin == "PB5" and cfg.get("BT_TX").pin == "PC10"
     assert cfg.get("US2_TRIG").pin == "PC7"         # en v1 estaba pendiente: toma el cableado nuevo
     assert cfg.get("MOT_L_PWM").pin == "PA0"        # cambios propios se conservan
+    v2 = {"format": "beatrix-pins", "version": 2, "signals": {"MOT_R_PWM": "", "US1_ECHO": "PB5"}}
+    assert PN.PinConfig.from_json(v2).get("MOT_R_PWM").pin == "PA1"
     assert cfg.us_position["US1"] == "FR"
     again = PN.PinConfig.from_json(cfg.to_json())
     assert again.to_json() == cfg.to_json()

@@ -121,16 +121,17 @@ def default_signals() -> list[Signal]:
         Signal("ENC_R_B", "enc_b", "ENC_R", "Encoder der. · B (amarillo)", "PA9"),
         Signal("ENC_L_A", "enc_a", "ENC_L", "Encoder izq. · A (verde)", "PA7"),
         Signal("ENC_L_B", "enc_b", "ENC_L", "Encoder izq. · B (amarillo)", "PA6"),
-        Signal("IMU_SDA", "i2c_sda", "IMU", "IMU (giroscopio + magnetómetro) · SDA", "PB9"),
-        Signal("IMU_SCL", "i2c_scl", "IMU", "IMU · SCL", "PB8"),
+        Signal("IMU_SDA", "i2c_sda", "IMU", "I2C1 · SDA (MPU6050, HMC5883L, OLED)", "PB9"),
+        Signal("IMU_SCL", "i2c_scl", "IMU", "I2C1 · SCL (MPU6050, HMC5883L, OLED)", "PB8"),
         Signal("BT_TX", "uart_tx", "BT", "Bluetooth · TX de la STM32 → RXD del HC-05", "PC10"),
         Signal("BT_RX", "uart_rx", "BT", "Bluetooth · RX de la STM32 ← TXD del HC-05", "PC11"),
-        Signal("MOT_L_PWM", "pwm", "MOT_L", "Motor izq. · PWM"),
-        Signal("MOT_L_IN1", "gpio_out", "MOT_L", "Motor izq. · IN1 / DIR"),
-        Signal("MOT_L_IN2", "gpio_out", "MOT_L", "Motor izq. · IN2"),
-        Signal("MOT_R_PWM", "pwm", "MOT_R", "Motor der. · PWM"),
-        Signal("MOT_R_IN1", "gpio_out", "MOT_R", "Motor der. · IN1 / DIR"),
-        Signal("MOT_R_IN2", "gpio_out", "MOT_R", "Motor der. · IN2"),
+        # Puente H tipo L298N, según PWM_challenge.ioc (EN-A_izq, EN-B_der, IN1..IN4)
+        Signal("MOT_L_PWM", "pwm", "MOT_L", "Motor izq. · ENA (PWM)", "PA0"),
+        Signal("MOT_L_IN1", "gpio_out", "MOT_L", "Motor izq. · IN1", "PB0"),
+        Signal("MOT_L_IN2", "gpio_out", "MOT_L", "Motor izq. · IN2", "PC1"),
+        Signal("MOT_R_PWM", "pwm", "MOT_R", "Motor der. · ENB (PWM)", "PA1"),
+        Signal("MOT_R_IN1", "gpio_out", "MOT_R", "Motor der. · IN3", "PC0"),
+        Signal("MOT_R_IN2", "gpio_out", "MOT_R", "Motor der. · IN4", "PA4"),
     ]
     return s
 
@@ -153,20 +154,23 @@ class PinConfig:
         return next((s for s in self.signals if s.name == name), None)
 
     def to_json(self) -> dict:
-        return {"format": "beatrix-pins", "version": 2,
+        return {"format": "beatrix-pins", "version": 3,
                 "signals": {s.name: s.pin for s in self.signals},
                 "us_position": self.us_position}
 
     @classmethod
     def from_json(cls, d: dict) -> "PinConfig":
         cfg = cls()
-        old = int(d.get("version", 1)) < 2
+        ver = int(d.get("version", 1))
+        old = ver < 2
         for name, pin in (d.get("signals") or {}).items():
             s = cfg.get(name)
             if s is None:
                 continue
             if old and (pin or "") == V1_DEFAULTS.get(name, ""):
                 continue        # valor de fábrica de v1: se cambia por el cableado actual
+            if ver < 3 and not pin and name.startswith("MOT_"):
+                continue        # motores pendientes antes de v3: toma los de PWM_challenge.ioc
             s.pin = pin or ""
         pos = d.get("us_position") or {}
         if not (old and pos == V1_US_POSITION):
@@ -221,6 +225,16 @@ def validate(cfg: PinConfig) -> dict[str, Check]:
             tb = {t for t, c in timer_channels(b_.pin) if c in ("CH1", "CH2")}
             enc_timers |= ta & tb
 
+    # timers que generan el PWM de los motores: su contador es de la base del PWM (p. ej. 1 kHz),
+    # no sirve para medir un ECHO de hasta 25 ms con input capture
+    pwm_timers: dict[str, str] = {}
+    for s in cfg.signals:
+        if s.kind == "pwm" and s.pin:
+            tcs = [(t, c) for t, c in timer_channels(s.pin) if t not in enc_timers and not c.endswith("N")]
+            if tcs:
+                pwm_timers[s.name] = tcs[0][0]
+    busy_timers = enc_timers | set(pwm_timers.values())
+
     for s in cfg.signals:
         p = s.pin
         if not p:
@@ -241,17 +255,22 @@ def validate(cfg: PinConfig) -> dict[str, Check]:
             add(s.name, "ok", "GPIO de salida.", "GPIO_Output")
         elif k == "echo":
             tcs = timer_channels(p)
-            ic = [f"{t}_{c}" for t, c in tcs if t not in ("TIM9",) and t not in enc_timers]
+            ic = [f"{t}_{c}" for t, c in tcs if t not in ("TIM9",) and t not in busy_timers
+                  and not c.endswith("N")]
             per = f"{ic[0]} input capture" if ic else f"EXTI{p[2:]}"
             add(s.name, "ok", "ECHO sale a 5 V: confirma que el pin sea FT en el datasheet o usa divisor.", per)
             if p in NOT_5V_TOLERANT:
                 add(s.name, "err", f"{p} no es tolerante a 5 V y el ECHO es de 5 V.")
         elif k == "pwm":
             tcs = timer_channels(p)
+            free = [(t, c) for t, c in tcs if t not in enc_timers and not c.endswith("N")]
             if not tcs:
                 add(s.name, "err", f"{p} no tiene canal de timer: no puede sacar PWM.")
+            elif not free:
+                add(s.name, "err", f"{p} solo tiene canales de timers que ya usan los encoders.")
             else:
-                add(s.name, "ok", "Canales posibles: " + ", ".join(f"{t}_{c}" for t, c in tcs) + ".", f"{tcs[0][0]}_{tcs[0][1]} PWM")
+                add(s.name, "ok", "Canales posibles: " + ", ".join(f"{t}_{c}" for t, c in free) + ".",
+                    f"{free[0][0]}_{free[0][1]} PWM")
         elif k in ("enc_a", "enc_b"):
             g = by_group[s.group]
             a, b = g.get("enc_a"), g.get("enc_b")

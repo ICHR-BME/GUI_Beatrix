@@ -10,25 +10,27 @@ Vistos desde el frente del robot: **1** frontal derecho, **3** frontal izquierdo
 
 | Sensor | Posición | TRIG | ECHO | ECHO en CubeMX | Notas |
 |---|---|---|---|---|---|
-| US1 | Frontal der. (FR) | D10 · PB6 | D4 · PB5 | **GPIO_EXTI5** (ambos flancos) | PB5 es TIM3_CH2, pero TIM3 ya es del encoder izquierdo. |
-| US2 | Costado der. (R) | D9 · PC7 | D13 · PA5 | TIM2_CH1 Input Capture | ⚠ **PA5 no tolera 5 V** y además tiene el LED LD2. Ver abajo. |
-| US3 | Frontal izq. (FL) | D5 · PB4 | D6 · PB10 | TIM2_CH3 Input Capture | PB4 es NJTRST: libre con SWD. |
-| US4 | Costado izq. (L) | D2 · PA10 | D3 · PB3 | TIM2_CH2 Input Capture | PB3 es SWO: no actives el trazado SWV. |
+| US1 | Frontal der. (FR) | D10 · PB6 | D4 · PB5 | GPIO_EXTI5 | |
+| US2 | Costado der. (R) | D9 · PC7 | D13 · PA5 ⚠ | — | **Hay que moverlo**, ver abajo. |
+| US3 | Frontal izq. (FL) | D5 · PB4 | D6 · PB10 | GPIO_EXTI10 | PB4 es NJTRST: libre con SWD. |
+| US4 | Costado izq. (L) | D2 · PA10 | D3 · PB3 | GPIO_EXTI3 | PB3 es SWO: no actives el trazado SWV. |
 
-TRIG: los cuatro como `GPIO_Output`, pulso de 10 µs. Distancia en cm = ancho del ECHO en µs / 58.
+TRIG: los cuatro como `GPIO_Output`, pulso de 10 µs. ECHO: `GPIO_EXTIx` en ambos flancos (*External Interrupt Mode with Rising/Falling edge*) y su NVIC habilitado. El ancho del pulso se mide con **TIM5** corriendo libre a 1 µs por cuenta (32 bits, sin pines; con 72 MHz en APB1×1 → PSC = 71). Distancia en cm = µs / 58. `main_example.c` los dispara uno por uno cada 30 ms para que no se escuchen entre ellos.
 
-**TIM2** (32 bits) mide tres ECHO a la vez: Input Capture en ambos flancos (*Both Edges*), prescaler para 1 µs por cuenta (con 90 MHz en APB1×2: PSC = 89), NVIC TIM2 global interrupt. El de US1 va por **EXTI5** leyendo el contador de TIM2 en cada flanco. Solo puede haber un pin por línea EXTI: no pongas otro ECHO en un pin 5 (PA5, PC5…) usando EXTI. Dispara los sensores uno por uno (cada ~25 ms) para que no se escuchen entre ellos.
+TIM2 ya no sirve para los ECHO: es el PWM de los motores (abajo), y su contador da la vuelta cada 1 ms.
 
-### ECHO de US2 en D13 (PA5): hay que cambiarlo
+### ECHO de US2 en D13 (PA5): hay que moverlo
 
-El HC-SR04 saca el ECHO a **5 V** y PA5 es de los pocos pines del F446 que **no** toleran 5 V (es salida del DAC, tipo TTa). Además el LED verde LD2 está conectado a ese pin. Opciones, de mejor a peor:
+Tiene dos problemas a la vez:
 
-1. **Mover el cable a A0 (PA0)**: también es TIM2_CH1, así que el firmware no cambia. En la pestaña Pines escribe `A0` en *US2_ECHO* y regenera el `.h`.
-2. Dejarlo en D13 con un **divisor** 1 kΩ / 2 kΩ en el ECHO. Funciona, pero el LED LD2 también carga la línea; si lees distancias raras, es eso.
+1. PA5 **no tolera 5 V** (es salida del DAC, tipo TTa) y el HC-SR04 saca el ECHO a 5 V. Además ahí está el LED verde LD2.
+2. Comparte la **línea EXTI5** con el ECHO de US1 (PB5): solo puede haber una interrupción por número de pin.
 
-Los demás ECHO están en pines tolerantes a 5 V (FT), pero un divisor en los cuatro no estorba.
+Todos los pines del header Arduino ya están ocupados, así que la salida es el morpho: **PC8 = CN10 pin 2** (columna interior, arriba a la derecha). Es tolerante a 5 V y usa EXTI8, que está libre. En la pestaña Pines escribe `PC8` en *US2_ECHO* y regenera `beatrix_pins.h`. Alternativas con el mismo efecto: PC9 (CN10-1), PC2 (CN7-35).
 
 ## Resto
+
+> ⚠ `PWM_challenge.ioc` tiene los encoders al revés: *FaseA/B_der* en PA6/PA7 y *FaseA/B_izq* en PA9/PA8. Aquí se usa lo que se acordó (derecho en D7/D8). Gira una rueda a mano con la GUI conectada y mira qué contador cambia en la pestaña Robot.
 
 | Señal | Header | Pin STM32 | Periférico (CubeMX) | Notas |
 |---|---|---|---|---|
@@ -45,4 +47,25 @@ En CubeMX activa USART3 en **PC10/PC11** (por defecto puede proponer PB10 para T
 
 Ocupados por la placa: PA2/PA3 (USART2 → ST-Link, el puerto USB), PA13/PA14 (SWD), PC13 (botón azul).
 
-**Pendiente:** PWM y dirección de los motores. TIM1, TIM2 y TIM3 ya están ocupados; para PWM quedan **TIM8** (PC8/PC9, morpho CN10) o **TIM4** CH1/CH2 si no usas PB6/PB7 (PB6 es el TRIG de US1), y **TIM5** en PA1 (A1) si pasas el ECHO de US2 a A0.
+## Motores (puente H tipo L298N)
+
+Tomado de `PWM_challenge.ioc`:
+
+| Señal | Header | Pin | CubeMX |
+|---|---|---|---|
+| ENA motor izq. (PWM) | A0 | PA0 | TIM2_CH1 PWM Generation |
+| IN1 motor izq. | A3 | PB0 | GPIO_Output |
+| IN2 motor izq. | A4 | PC1 | GPIO_Output |
+| ENB motor der. (PWM) | A1 | PA1 | TIM2_CH2 PWM Generation |
+| IN3 motor der. | A5 | PC0 | GPIO_Output |
+| IN4 motor der. | A2 | PA4 | GPIO_Output |
+
+TIM2 con PSC = 71 y ARR = 999 da **1 kHz** con el reloj de 72 MHz de ese proyecto. Si subes el reloj a 180 MHz (APB1 timers a 90 MHz), cambia PSC a 89 para seguir en 1 kHz. IN1 = 1 / IN2 = 0 es avanzar, igual que `forward()` en PWM_challenge.
+
+## Bus I2C1 (PB8 SCL / PB9 SDA)
+
+Comparten el bus el **MPU6050** (0x68), el **magnetómetro** y la **OLED SSD1306** (0x3C).
+
+⚠ En `PWM_challenge` el magnetómetro está en **0x2C**, pero un HMC5883L real responde en **0x1E**. 0x2C es la dirección del **QMC5883P**, un clon que se vende como "HMC5883L" y tiene **otro mapa de registros**: escribir 0x00–0x02 y leer desde 0x03 (registros del HMC) no da el rumbo correcto en ese chip. Haz un escaneo I2C para confirmar qué chip tienes antes de confiar en el yaw del magnetómetro.
+
+Si el MPU6050 viene en una placa GY-87/GY-88 junto con el magnetómetro, puede que el magnetómetro esté detrás del bus auxiliar del MPU: activa el *bypass* (registro 0x37, bit I2C_BYPASS_EN = 1, y 0x6A bit I2C_MST_EN = 0) para verlo en el bus principal.

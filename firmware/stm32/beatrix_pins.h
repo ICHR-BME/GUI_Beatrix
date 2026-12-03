@@ -1,4 +1,4 @@
-/* beatrix_pins.h — generado por GUI Beatrix 2026-12-02 16:55
+/* beatrix_pins.h — generado por GUI Beatrix 2026-12-02 19:32
  * NO lo edites a mano: cambia los pines en la pestaña "Pines" y vuelve a generarlo.
  * Las señales de timer/USART/I2C también hay que configurarlas en CubeMX (.ioc);
  * abajo está la lista de lo que tiene que decir CubeMX. */
@@ -16,19 +16,19 @@
 /* Ultrasónico 2 (costado der.) · TRIG — D9 · PC7  [GPIO_Output] */
 #define US2_TRIG_PORT  GPIOC
 #define US2_TRIG_PIN   GPIO_PIN_7
-/* Ultrasónico 2 (costado der.) · ECHO — D13 · PA5  [TIM2_CH1 input capture] */
+/* Ultrasónico 2 (costado der.) · ECHO — D13 · PA5  [EXTI5] */
 #define US2_ECHO_PORT  GPIOA
 #define US2_ECHO_PIN   GPIO_PIN_5
 /* Ultrasónico 3 (frontal izq.) · TRIG — D5 · PB4  [GPIO_Output] */
 #define US3_TRIG_PORT  GPIOB
 #define US3_TRIG_PIN   GPIO_PIN_4
-/* Ultrasónico 3 (frontal izq.) · ECHO — D6 · PB10  [TIM2_CH3 input capture] */
+/* Ultrasónico 3 (frontal izq.) · ECHO — D6 · PB10  [EXTI10] */
 #define US3_ECHO_PORT  GPIOB
 #define US3_ECHO_PIN   GPIO_PIN_10
 /* Ultrasónico 4 (costado izq.) · TRIG — D2 · PA10  [GPIO_Output] */
 #define US4_TRIG_PORT  GPIOA
 #define US4_TRIG_PIN   GPIO_PIN_10
-/* Ultrasónico 4 (costado izq.) · ECHO — D3 · PB3  [TIM2_CH2 input capture] */
+/* Ultrasónico 4 (costado izq.) · ECHO — D3 · PB3  [EXTI3] */
 #define US4_ECHO_PORT  GPIOB
 #define US4_ECHO_PIN   GPIO_PIN_3
 /* Encoder der. · A (verde) — D7 · PA8  [TIM1 encoder] */
@@ -43,10 +43,10 @@
 /* Encoder izq. · B (amarillo) — D12 · PA6  [TIM3 encoder] */
 #define ENC_L_B_PORT  GPIOA
 #define ENC_L_B_PIN   GPIO_PIN_6
-/* IMU (giroscopio + magnetómetro) · SDA — D14 · PB9  [I2C1] */
+/* I2C1 · SDA (MPU6050, HMC5883L, OLED) — D14 · PB9  [I2C1] */
 #define IMU_SDA_PORT  GPIOB
 #define IMU_SDA_PIN   GPIO_PIN_9
-/* IMU · SCL — D15 · PB8  [I2C1] */
+/* I2C1 · SCL (MPU6050, HMC5883L, OLED) — D15 · PB8  [I2C1] */
 #define IMU_SCL_PORT  GPIOB
 #define IMU_SCL_PIN   GPIO_PIN_8
 /* Bluetooth · TX de la STM32 → RXD del HC-05 — PC10 (morpho)  [USART3] */
@@ -55,12 +55,24 @@
 /* Bluetooth · RX de la STM32 ← TXD del HC-05 — PC11 (morpho)  [USART3] */
 #define BT_RX_PORT  GPIOC
 #define BT_RX_PIN   GPIO_PIN_11
-/* MOT_L_PWM  pendiente — Motor izq. · PWM */
-/* MOT_L_IN1  pendiente — Motor izq. · IN1 / DIR */
-/* MOT_L_IN2  pendiente — Motor izq. · IN2 */
-/* MOT_R_PWM  pendiente — Motor der. · PWM */
-/* MOT_R_IN1  pendiente — Motor der. · IN1 / DIR */
-/* MOT_R_IN2  pendiente — Motor der. · IN2 */
+/* Motor izq. · ENA (PWM) — A0 · PA0  [TIM2_CH1 PWM] */
+#define MOT_L_PWM_PORT  GPIOA
+#define MOT_L_PWM_PIN   GPIO_PIN_0
+/* Motor izq. · IN1 — A3 · PB0  [GPIO_Output] */
+#define MOT_L_IN1_PORT  GPIOB
+#define MOT_L_IN1_PIN   GPIO_PIN_0
+/* Motor izq. · IN2 — A4 · PC1  [GPIO_Output] */
+#define MOT_L_IN2_PORT  GPIOC
+#define MOT_L_IN2_PIN   GPIO_PIN_1
+/* Motor der. · ENB (PWM) — A1 · PA1  [TIM2_CH2 PWM] */
+#define MOT_R_PWM_PORT  GPIOA
+#define MOT_R_PWM_PIN   GPIO_PIN_1
+/* Motor der. · IN3 — A5 · PC0  [GPIO_Output] */
+#define MOT_R_IN1_PORT  GPIOC
+#define MOT_R_IN1_PIN   GPIO_PIN_0
+/* Motor der. · IN4 — A2 · PA4  [GPIO_Output] */
+#define MOT_R_IN2_PORT  GPIOA
+#define MOT_R_IN2_PIN   GPIO_PIN_4
 
 /* Posición física de cada ultrasónico (orden de d1..d4 en la telemetría) */
 #define US1_POSITION  "FR"
@@ -78,24 +90,30 @@
     X(US3_ECHO, "PB10") \
     X(US4_TRIG, "PA10") \
     X(US4_ECHO, "PB3") \
-    X(MOT_L_IN1, "NONE") \
-    X(MOT_L_IN2, "NONE") \
-    X(MOT_R_IN1, "NONE") \
-    X(MOT_R_IN2, "NONE")
+    X(MOT_L_IN1, "PB0") \
+    X(MOT_L_IN2, "PC1") \
+    X(MOT_R_IN1, "PC0") \
+    X(MOT_R_IN2, "PA4")
 
 /* Lista para CubeMX:
  *   US1_TRIG: PB6 → GPIO_Output
  *   US1_ECHO: PB5 → EXTI5
  *   US2_TRIG: PC7 → GPIO_Output
- *   US2_ECHO: PA5 → TIM2_CH1 input capture
+ *   US2_ECHO: PA5 → EXTI5
  *   US3_TRIG: PB4 → GPIO_Output
- *   US3_ECHO: PB10 → TIM2_CH3 input capture
+ *   US3_ECHO: PB10 → EXTI10
  *   US4_TRIG: PA10 → GPIO_Output
- *   US4_ECHO: PB3 → TIM2_CH2 input capture
+ *   US4_ECHO: PB3 → EXTI3
  *   ENC_R: TIM1 encoder (pines PA8/PA9)
  *   ENC_L: TIM3 encoder (pines PA7/PA6)
  *   IMU: I2C1 (I2C, 100/400 kHz)
  *   BT: USART3 Asynchronous 8N1 + NVIC global interrupt
+ *   MOT_L_PWM: PA0 → TIM2_CH1 PWM
+ *   MOT_L_IN1: PB0 → GPIO_Output
+ *   MOT_L_IN2: PC1 → GPIO_Output
+ *   MOT_R_PWM: PA1 → TIM2_CH2 PWM
+ *   MOT_R_IN1: PC0 → GPIO_Output
+ *   MOT_R_IN2: PA4 → GPIO_Output
  */
 
 #endif /* BEATRIX_PINS_H */

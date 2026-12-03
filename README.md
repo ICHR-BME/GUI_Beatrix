@@ -60,7 +60,7 @@ Medidas tomadas de `AutonomousVehicle.STEP` (SolidWorks), que usa la GUI para di
 | Distancia entre ejes | 202.1 mm |
 | Chasis | 175 × 250 mm, con tapa |
 | Ultrasónicos (4 × HC-SR04) | 2 al frente (a ±50 mm del centro) y 1 en cada costado. US1 frontal der., US2 costado der., US3 frontal izq., US4 costado izq. |
-| Microcontrolador | NUCLEO-F446RE · Bluetooth HC-05 en USART3 (PC10/PC11) · IMU en I2C1 · encoders en TIM1 y TIM3 · ultrasónicos en TIM2 + EXTI5 |
+| Microcontrolador | NUCLEO-F446RE · Bluetooth HC-05 en USART3 (PC10/PC11) · IMU en I2C1 · encoders en TIM1 y TIM3 · motores en TIM2 (PWM, L298N) · ultrasónicos por EXTI + TIM5 |
 
 El mapa de pines completo está en [`firmware/stm32/PINOUT.md`](firmware/stm32/PINOUT.md) y en la pestaña **Pines**.
 
@@ -71,8 +71,9 @@ El mapa de pines completo está en [`firmware/stm32/PINOUT.md`](firmware/stm32/P
 **Pendiente:**
 
 - [ ] **Modelo de control** (planta y ecuaciones). El lazo automático de `main_example.c` es un PI de ejemplo.
-- [ ] **ECHO del ultrasónico 2 en D13 (PA5)**: ese pin no tolera 5 V. Moverlo (p. ej. a A0) o poner divisor; ver `PINOUT.md`.
-- [ ] Pines PWM / dirección y **driver de los motores**.
+- [ ] **ECHO del ultrasónico 2 en D13 (PA5)**: no tolera 5 V y comparte EXTI5 con US1. Moverlo a PC8 (CN10-2); ver `PINOUT.md`.
+- [ ] Confirmar el magnetómetro: el código de PWM_challenge usa 0x2C (QMC5883P), no 0x1E (HMC5883L).
+- [ ] Confirmar qué encoder es cuál: `PWM_challenge.ioc` pone el derecho en PA6/PA7 y el izquierdo en PA8/PA9, al revés de lo que usa Beatrix.
 - [ ] Modelo del **IMU** (giroscopio + magnetómetro).
 - [ ] **Cuentas por vuelta** de los encoders (11 PPR × 4 × reducción del motor de 140 RPM) y medir v máx. / ω máx. reales.
 - [ ] Probar con el **robot real** (hasta ahora todo se probó en modo Demo).

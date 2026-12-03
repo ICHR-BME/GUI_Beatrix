@@ -7,12 +7,15 @@
  * CubeMX (STM32F446RE) — ver PINOUT.md o la pestaña "Pines" de la GUI:
  *   - USART3: Asynchronous, 9600 (o 115200 si reconfiguraste el HC-05), 8N1,
  *             NVIC "USART3 global interrupt" = Enabled.  PC10 TX, PC11 RX (CN7 1-2).
- *   - TIM2: CH1 (PA5/D13, US2), CH2 (PB3/D3, US4), CH3 (PB10/D6, US3) en Input Capture
- *           ambos flancos, prescaler para 1 µs por cuenta. ECHO de US1 (PB5/D4) por EXTI5.
+ *   - TIM2: PWM Generation CH1 (PA0/A0, ENA motor izq.) y CH2 (PA1/A1, ENB motor der.),
+ *           como en PWM_challenge.ioc. IN1 PB0/A3, IN2 PC1/A4, IN3 PC0/A5, IN4 PA4/A2: GPIO_Output.
+ *   - Ultrasónicos: ECHO por EXTI en ambos flancos (GPIO_EXTIx, Rising/Falling) y
+ *           TIM5 (32 bits, sin pines) libre a 1 µs por cuenta para medir el pulso.
+ *           ECHO: US1 PB5/D4 (EXTI5), US2 ver PINOUT.md (PA5 no sirve), US3 PB10/D6, US4 PB3/D3.
  *           TRIG: PB6/D10, PC7/D9, PB4/D5, PA10/D2 como GPIO_Output.
  *   - TIM1 y TIM3: Combined Channels = Encoder Mode TI1 and TI2 (encoders R y L).
  *   - TIM6: interrupción al periodo de muestreo (ej. 10 ms).
- *   - I2C1 (PB8 SCL / PB9 SDA): IMU.
+ *   - I2C1 (PB8 SCL / PB9 SDA): MPU6050 (0x68), magnetómetro y OLED SSD1306 (0x3C).
  */
 
 /* USER CODE BEGIN Includes */
@@ -44,6 +47,39 @@ void HAL_TIM_PeriodElapsedCallback(TIM_HandleTypeDef *htim)
     if (htim->Instance == TIM6) tick_flag = 1;
 }
 
+/* ---------- Ultrasónicos: uno a la vez, ECHO por EXTI + TIM5 a 1 µs ---------- */
+static const struct { GPIO_TypeDef *tp; uint16_t tn; GPIO_TypeDef *ep; uint16_t en; } US[4] = {
+    { US1_TRIG_PORT, US1_TRIG_PIN, US1_ECHO_PORT, US1_ECHO_PIN },
+    { US2_TRIG_PORT, US2_TRIG_PIN, US2_ECHO_PORT, US2_ECHO_PIN },
+    { US3_TRIG_PORT, US3_TRIG_PIN, US3_ECHO_PORT, US3_ECHO_PIN },
+    { US4_TRIG_PORT, US4_TRIG_PIN, US4_ECHO_PORT, US4_ECHO_PIN },
+};
+static volatile uint8_t  us_cur = 0;
+static volatile uint32_t us_rise = 0;
+
+/* Llamar cada 25 ms (cada 2-3 ticks de TIM6): mide uno y dispara el siguiente. */
+static void us_fire_next(void)
+{
+    us_cur = (uint8_t)((us_cur + 1u) % 4u);
+    HAL_GPIO_WritePin(US[us_cur].tp, US[us_cur].tn, GPIO_PIN_SET);
+    uint32_t t0 = __HAL_TIM_GET_COUNTER(&htim5);
+    while (__HAL_TIM_GET_COUNTER(&htim5) - t0 < 10u) { }          /* 10 µs */
+    HAL_GPIO_WritePin(US[us_cur].tp, US[us_cur].tn, GPIO_PIN_RESET);
+}
+
+void HAL_GPIO_EXTI_Callback(uint16_t pin)
+{
+    const uint8_t i = us_cur;
+    if (pin != US[i].en) return;
+    uint32_t now = __HAL_TIM_GET_COUNTER(&htim5);
+    if (HAL_GPIO_ReadPin(US[i].ep, US[i].en) == GPIO_PIN_SET) {
+        us_rise = now;
+    } else {
+        float d = (float)(now - us_rise) / 58.f;                    /* µs -> cm */
+        dist_cm[i] = (d > 2.f && d < 400.f) ? d : NAN;
+    }
+}
+
 /* ---------- TODO: tu hardware ---------- */
 static void read_sensors(void)
 {
@@ -65,8 +101,15 @@ static void set_motors(float v, float w)
     float left = v - w, right = v + w;
     float m = fmaxf(1.f, fmaxf(fabsf(left), fabsf(right)));
     left /= m; right /= m;
-    /* TODO: PWM y dirección según tu driver (MOT_L_PWM, MOT_L_IN1, ... en beatrix_pins.h) */
-    (void)left; (void)right;
+    /* Puente H tipo L298N (PWM_challenge.ioc): ENA = TIM2_CH1 izq., ENB = TIM2_CH2 der.
+     * IN1=1/IN2=0 avanza (así lo hace forward() del proyecto PWM_challenge). */
+    const uint32_t arr = __HAL_TIM_GET_AUTORELOAD(&htim2);
+    HAL_GPIO_WritePin(MOT_L_IN1_PORT, MOT_L_IN1_PIN, left  >= 0.f ? GPIO_PIN_SET : GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(MOT_L_IN2_PORT, MOT_L_IN2_PIN, left  >= 0.f ? GPIO_PIN_RESET : GPIO_PIN_SET);
+    HAL_GPIO_WritePin(MOT_R_IN1_PORT, MOT_R_IN1_PIN, right >= 0.f ? GPIO_PIN_SET : GPIO_PIN_RESET);
+    HAL_GPIO_WritePin(MOT_R_IN2_PORT, MOT_R_IN2_PIN, right >= 0.f ? GPIO_PIN_RESET : GPIO_PIN_SET);
+    __HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_1, (uint32_t)(fabsf(left)  * (float)arr));
+    __HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_2, (uint32_t)(fabsf(right) * (float)arr));
 }
 
 /* Cableado de Beatrix: US1 = frontal der., US2 = lateral der., US3 = frontal izq., US4 = lateral izq.
@@ -188,12 +231,16 @@ static void control_step(void)
 int main(void)
 {
     /* ... HAL_Init(), SystemClock_Config(), MX_GPIO_Init(), MX_USART3_UART_Init(),
-           MX_TIM1_Init(), MX_TIM3_Init(), MX_TIM6_Init(), MX_I2C1_Init() de CubeMX ... */
+           MX_TIM1_Init(), MX_TIM2_Init(), MX_TIM3_Init(), MX_TIM5_Init(), MX_TIM6_Init(),
+           MX_I2C1_Init() de CubeMX ... */
 
     /* USER CODE BEGIN 2 */
     CtrlLink_Init(&huart3, 1.0f);
     HAL_TIM_Encoder_Start(&htim1, TIM_CHANNEL_ALL);
     HAL_TIM_Encoder_Start(&htim3, TIM_CHANNEL_ALL);
+    HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_1);     /* ENA motor izq. */
+    HAL_TIM_PWM_Start(&htim2, TIM_CHANNEL_2);     /* ENB motor der. */
+    HAL_TIM_Base_Start(&htim5);                   /* reloj de 1 µs para los ECHO */
     HAL_TIM_Base_Start_IT(&htim6);
     CtrlLink_Print("STM32 lista");
     /* USER CODE END 2 */
@@ -207,6 +254,7 @@ int main(void)
             tick_flag = 0;
             control_step();
             k++;
+            if (k % 3 == 0) us_fire_next();   /* un ultrasónico cada 30 ms -> c/u a ~8 Hz */
             if (k % TEL_EVERY == 0)
                 CtrlLink_SendTelemetry(enc_l, enc_r, yaw_deg, dist_cm[0], dist_cm[1], dist_cm[2], dist_cm[3]);
             else if (k % SEND_EVERY == 0)
