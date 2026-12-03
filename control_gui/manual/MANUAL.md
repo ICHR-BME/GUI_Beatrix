@@ -65,7 +65,7 @@ El indicador de arriba a la derecha dice cómo va la conexión:
 | ● Desconectado | No hay conexión abierta. |
 | ● Conectando… | Abriendo el puerto. |
 | ● Conectado | Llegan datos. A la izquierda se ven las *muestras/s*. |
-| ● Conectado · sin datos | El puerto abrió, pero la STM32 no manda nada. Ver [Problemas comunes](#14-problemas-comunes). |
+| ● Conectado · sin datos | El puerto abrió, pero la STM32 no manda nada. Ver [Problemas comunes](#15-problemas-comunes). |
 | ● Reconectando… | Se cayó el Bluetooth y el programa lo intenta de nuevo (hasta 5 veces). |
 
 > Windows crea **dos puertos COM** por cada HC-05. Si uno se queda en *sin datos*, prueba el otro.
@@ -285,7 +285,7 @@ Tarjeta en la columna derecha de la pestaña Robot:
 - **Inclinación**: debe ser casi 0° si la tarjeta está plana.
 - **Calibrar brújula**: pulsa, gira el robot 2 vueltas completas despacio y plano, y pulsa **Terminar calibración**. Los valores quedan en Parámetros (`mag_…`) y se mandan solos al conectar.
 
-> El mapa solo se mueve si el firmware manda la línea `TEL` (ver [sección 13](#13-lo-que-necesita-el-firmware)). En modo Demo también aparecen las paredes y los obstáculos de la pista simulada.
+> El mapa solo se mueve si el firmware manda la línea `TEL` (ver [sección 14](#14-lo-que-necesita-el-firmware)). En modo Demo también aparecen las paredes y los obstáculos de la pista simulada.
 
 ## 9. Pestaña Pines
 
@@ -343,7 +343,7 @@ Medidas para la odometría y la vista previa. El diámetro de rueda (104.1 mm) y
 - **v máx.** y **ω máx.**: velocidad real con v = 1 y w = 1. Por defecto están los valores nominales de 140 RPM sin carga (0.76 m/s y 7.7 rad/s); con el peso del robot serán menores. Mídelas: corre 2 s en línea recta a v = 1 y divide la distancia entre 2.
 
 ### Datos
-- **Carpeta de datos** (ver [sección 12](#12-dónde-se-guardan-las-cosas)).
+- **Carpeta de datos** (ver [sección 13](#13-dónde-se-guardan-las-cosas)).
 - **Guardar cada sesión en CSV**: guarda todo lo que llega en `logs/`, en dos archivos (control y telemetría). Útil para el reporte.
 - **Cuenta regresiva**, **Quitar pausas** y **Reconectar solo**.
 
