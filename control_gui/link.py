@@ -171,7 +171,8 @@ class BaseLink:
         ev = parse_event(line)
         if ev is not None:
             self._events.put(ev)
-            if ev[0] not in ("wstep", "qstep"):   # el avance se ve en la barra, no en la consola
+            if ev[0] not in ("wstep", "qstep") and not (ev[0] == "ident" and ev[1] in ("IDP", "IDB")):
+                # el avance se ve en la barra, no en la consola
                 self._log.put(("rx", line.rstrip()))
             return
         smp = parse_line(line, self.mcu_time_unit)

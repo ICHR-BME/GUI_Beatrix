@@ -86,6 +86,10 @@ void    CtrlLink_SetParam(const char *name, float value);
 /* Lo llama ctrl_link después de contestar «?». El firmware puede definirla para agregar
  * su propio INFO (tiempo encendido, causa del último reinicio…). Por defecto no hace nada. */
 void    CtrlLink_OnInfo(void);
+/* Comandos que ctrl_link no conoce y deja al firmware (hoy: «I,…» de identificación). */
+void    CtrlLink_OnCommand(const char *line);
+/* Lugares libres en la cola de mensajes (para mandar datos en ráfaga sin perder líneas). */
+uint8_t CtrlLink_QueueFree(void);
 float   CtrlLink_Param(const char *name, float default_value);
 
 /* --- pines reasignables (P,señal,pin) --- */
@@ -99,6 +103,7 @@ uint8_t CtrlLink_ParsePin(const char *text, GPIO_TypeDef **port, uint16_t *pin);
  * y escribe v, w (en [-1,1]); si no, regresa 0 y no toca v, w. */
 uint8_t CtrlLink_RoutineUpdate(uint32_t dt_ms, float *v, float *w);
 uint8_t CtrlLink_RoutineRunning(void);
+void    CtrlLink_RoutineAbort(void);
 uint16_t CtrlLink_RoutineLength(void);
 
 /* --- ruta con evasión (W,...) — ver nav.h y main_example.c --- */

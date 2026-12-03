@@ -33,6 +33,8 @@
 #include "nav.h"
 #include "heading.h"
 #include "sensors.h"
+#include "ident.h"
+#include <stdlib.h>
 #include "ssd1306.h"
 #include "ssd1306_fonts.h"
 /* USER CODE END Includes */
@@ -156,6 +158,8 @@ static void MX_TIM5_Init(void);
 /* Rampa: el PWM no puede cambiar más de pwm_ramp × 100 % por segundo. Arrancar o invertir
  * de golpe pide un pico de corriente que baja el voltaje y puede reiniciar la Nucleo o el
  * HC-05. Frenar a 0 (motors_stop) sigue siendo inmediato. */
+static uint8_t id_raw = 0;                            /* identificación: PWM sin rampa */
+
 static float ramp_to(float cur, float want, float max_step)
 {
     if (want > cur + max_step) return cur + max_step;
@@ -175,7 +179,7 @@ static void motor_out(float l, float r)               /* PWM en −999…999 */
     if (l < -PWM_MAX) l = -PWM_MAX;
     if (r >  PWM_MAX) r =  PWM_MAX;
     if (r < -PWM_MAX) r = -PWM_MAX;
-    if (ramp > 0.f && !(l == 0.f && r == 0.f && pwm_l == 0.f && pwm_r == 0.f)) {
+    if (ramp > 0.f && !id_raw && !(l == 0.f && r == 0.f && pwm_l == 0.f && pwm_r == 0.f)) {
         const float step = ramp * PWM_MAX * dt;
         l = ramp_to(pwm_l, l, step);
         r = ramp_to(pwm_r, r, step);
@@ -434,6 +438,177 @@ static void send_mag(void)
     CtrlLink_Print(b);
 }
 
+/* ------------------------------------------------------------------ identificación
+ * La STM32 genera la entrada (ident.c), la aplica a las dos ruedas en lazo abierto y guarda
+ * cada tick el PWM aplicado y los encoders. Luego la GUI la descarga con «I,D». */
+#define IDENT_MAX 4000u                                  /* 40 s a 100 Hz, 48 KB de RAM */
+typedef struct { int16_t pl, pr; int32_t el, er; } IdSample;
+static IdSample  id_log[IDENT_MAX];
+static Ident_t   id_gen;
+static uint8_t   id_state = 0;                           /* 0 sin datos, 1 corriendo, 2 datos */
+static uint8_t   id_reason = 0, id_obst = 1;
+static uint32_t  id_n = 0, id_total = 0;
+static int32_t   id_base_l = 0, id_base_r = 0;
+/* descarga */
+static uint8_t   id_dump = 0, id_hdr = 0;
+static uint32_t  id_scan = 0, id_blk = 0, id_blk_end = 0;
+static int32_t   id_single = -1;
+
+static void id_finish(uint8_t reason)
+{
+    id_raw = 0;
+    motors_stop();
+    id_state = 2;
+    id_reason = reason;
+    char b[40];
+    snprintf(b, sizeof b, "IDF,%lu,%u", (unsigned long)id_n, reason);
+    CtrlLink_Print(b);
+}
+
+static void id_step(void)                                /* cada tick mientras corre */
+{
+    if (id_obst && front_blocked()) { id_finish(2); return; }
+    const float u = Ident_Next(&id_gen);
+    const float raw = (float)lroundf(u * PWM_MAX / 100.f);
+    id_raw = 1;
+    motor_out(raw, raw);
+    IdSample *sm = &id_log[id_n];
+    sm->pl = (int16_t)pwm_l;
+    sm->pr = (int16_t)pwm_r;
+    sm->el = enc_l - id_base_l;
+    sm->er = enc_r - id_base_r;
+    if (++id_n >= id_total || id_n >= IDENT_MAX) id_finish(0);
+}
+
+static void id_start_dump(int32_t single)
+{
+    if (id_state != 2) { CtrlLink_Print("IDX,no hay datos de identificacion"); return; }
+    id_dump = 1;
+    id_hdr = single < 0 ? 0 : 1;
+    id_single = single;
+    id_blk = single < 0 ? 0u : (uint32_t)single;
+    id_scan = id_blk * IDENT_BLOCK;
+    id_blk_end = id_scan + IDENT_BLOCK;
+    if (id_blk_end > id_n) id_blk_end = id_n;
+}
+
+/* manda la siguiente línea de la descarga; se llama en el lazo principal */
+static void id_dump_poll(void)
+{
+    char b[100];
+    while (id_dump && CtrlLink_QueueFree() > 1u) {
+        if (!id_hdr) {
+            snprintf(b, sizeof b, "IDH,%lu,%u,%u", (unsigned long)id_n, (unsigned)IDENT_TICK_MS, id_reason);
+            CtrlLink_Print(b);
+            id_hdr = 1;
+            continue;
+        }
+        const uint32_t nb = (id_n + IDENT_BLOCK - 1u) / IDENT_BLOCK;
+        if (id_blk >= nb || (id_single >= 0 && id_blk != (uint32_t)id_single)) {
+            snprintf(b, sizeof b, "IDE,%lu", (unsigned long)nb);
+            CtrlLink_Print(b);
+            id_dump = 0;
+            return;
+        }
+        /* primero los cambios de PWM de este bloque */
+        uint8_t sent = 0;
+        while (id_scan < id_blk_end) {
+            const uint32_t k = id_scan++;
+            if (k == 0 || id_log[k].pl != id_log[k - 1].pl || id_log[k].pr != id_log[k - 1].pr) {
+                snprintf(b, sizeof b, "IDP,%lu,%d,%d", (unsigned long)k, id_log[k].pl, id_log[k].pr);
+                CtrlLink_Print(b);
+                sent = 1;
+                break;
+            }
+        }
+        if (sent) continue;
+        /* luego el bloque de encoders */
+        int32_t el[IDENT_BLOCK], er[IDENT_BLOCK];
+        const uint32_t k0 = id_blk * IDENT_BLOCK, cnt = id_blk_end - k0;
+        for (uint32_t j = 0; j < cnt; j++) { el[j] = id_log[k0 + j].el; er[j] = id_log[k0 + j].er; }
+        const int32_t pl = k0 ? id_log[k0 - 1].el : 0, pr = k0 ? id_log[k0 - 1].er : 0;
+        char enc[4 * IDENT_BLOCK + 1];
+        const uint8_t cs = Ident_Encode(el, er, cnt, pl, pr, enc);
+        snprintf(b, sizeof b, "IDB,%lu,%s,%02X", (unsigned long)id_blk, enc, cs);
+        CtrlLink_Print(b);
+        id_blk++;
+        id_scan = id_blk * IDENT_BLOCK;
+        id_blk_end = id_scan + IDENT_BLOCK;
+        if (id_blk_end > id_n) id_blk_end = id_n;
+    }
+}
+
+/* «I,…» */
+void CtrlLink_OnCommand(const char *line)
+{
+    char buf[128];
+    float a[16] = {0};
+    int na = 0;
+    strncpy(buf, line, sizeof buf - 1);
+    buf[sizeof buf - 1] = '\0';
+    char *tok = strtok(buf, ",");                         /* "I" */
+    char *cmd = strtok(NULL, ",");
+    if (!cmd) { CtrlLink_Print("IDX,comando I incompleto"); return; }
+    for (char *t = strtok(NULL, ","); t && na < 16; t = strtok(NULL, ",")) a[na++] = strtof(t, NULL);
+    (void)tok;
+    switch (cmd[0]) {
+    case 'S': case 's': {
+        if (id_state == 1) { CtrlLink_Print("IDX,ya hay una prueba corriendo"); return; }
+        IdentCfg_t c;
+        memset(&c, 0, sizeof c);
+        c.type = (uint8_t)a[0];
+        c.order = 7;
+        c.periods = 1;
+        if (c.type == IDENT_STEP && na >= 7) {
+            c.u0 = a[1]; c.x = a[2];
+            c.pre_ms = (uint32_t)a[3]; c.hold_ms = (uint32_t)a[4]; c.post_ms = (uint32_t)a[5];
+            id_obst = a[6] > 0.5f;
+        } else if (c.type == IDENT_PRBS && na >= 12) {
+            c.u0 = a[1]; c.lo = a[2]; c.hi = a[3];
+            c.pre_ms = (uint32_t)a[4]; c.bit_ms = (uint32_t)a[5];
+            c.order = (uint8_t)a[6]; c.periods = (uint8_t)a[7]; c.binary = a[8] > 0.5f;
+            c.seed = (uint32_t)a[9]; c.post_ms = (uint32_t)a[10];
+            id_obst = a[11] > 0.5f;
+        } else {
+            CtrlLink_Print("IDX,I,S: faltan valores");
+            return;
+        }
+        const char *err = Ident_Check(&c, IDENT_MAX);
+        if (err) {
+            snprintf(buf, sizeof buf, "IDX,%s", err);
+            CtrlLink_Print(buf);
+            return;
+        }
+        CtrlLink_PathTakeAbort();
+        CtrlLink_RoutineAbort();
+        motors_stop();
+        fault = 0;
+        Ident_Init(&id_gen, &c);
+        id_total = Ident_TotalMs(&c) / IDENT_TICK_MS;
+        id_n = 0;
+        id_dump = 0;
+        id_base_l = enc_l;
+        id_base_r = enc_r;
+        id_state = 1;
+        snprintf(buf, sizeof buf, "IDS,%lu", (unsigned long)(id_total * IDENT_TICK_MS));
+        CtrlLink_Print(buf);
+        break;
+    }
+    case 'A': case 'a':
+        if (id_state == 1) id_finish(1);
+        break;
+    case 'D': case 'd':
+        id_start_dump(na >= 1 ? (int32_t)a[0] : -1);
+        break;
+    case 'Q': case 'q':
+        snprintf(buf, sizeof buf, "IDQ,%u,%lu", id_state, (unsigned long)id_n);
+        CtrlLink_Print(buf);
+        break;
+    default:
+        CtrlLink_Print("IDX,usa I,S I,A I,D o I,Q");
+    }
+}
+
 /* ------------------------------------------------------------------ modos */
 static void avoid_step(float *v, float *w)
 {
@@ -556,11 +731,15 @@ static void control_step(uint32_t k)
 
     if (ctrl.stop) {                                      /* "S", paro de emergencia o B1 */
         ctrl.stop = 0;
+        if (id_state == 1) id_finish(1);
         ctrl.ref = 0.f;
         fault = 0;
         motors_stop();
     } else if (fault) {
         /* quieto hasta S o cambio de modo */
+        if (id_state == 1) id_finish(3);
+    } else if (id_state == 1) {
+        id_step();                                        /* prueba de identificación */
     } else if (nav_step(&v, &w)) {
         drive_vw(v, w);
     } else if (CtrlLink_RoutineRunning() && CtrlLink_Param("r_safe", 1.f) > 0.5f && front_blocked()) {
@@ -598,7 +777,7 @@ static void control_step(uint32_t k)
         pi_l.ki = CtrlLink_Param("ki_l", 1.4436f);
         pi_r.kp = CtrlLink_Param("kp_r", 0.3267f);
         pi_r.ki = CtrlLink_Param("ki_r", 1.4402f);
-        if (!fault && use_pi) {
+        if (!fault && use_pi && id_state != 1) {
             const float dt = (float)(SPEED_TICKS * TS_MS) / 1000.f;
             if (tgt_l == 0.f && tgt_r == 0.f) {
                 motors_stop();
@@ -610,7 +789,7 @@ static void control_step(uint32_t k)
         y_out = 0.5f * (speed_l + speed_r);
         u_out = 0.5f * (pwm_l + pwm_r);
     }
-    if (!fault && !use_pi) {
+    if (!fault && !use_pi && id_state != 1) {
         pi_l.integral = pi_r.integral = 0.f;
         motor_out(ol_l * PWM_MAX, ol_r * PWM_MAX);
         if (!auto_pi) u_out = 0.5f * (pwm_l + pwm_r);
@@ -745,6 +924,7 @@ int main(void)
   while (1)
   {
     CtrlLink_Poll();
+    id_dump_poll();
     if (tick_flag) {
       tick_flag = 0;
       IWDG->KR = 0xAAAA;            /* el lazo sigue vivo */

@@ -117,3 +117,53 @@ def test_heading_fusion(tmp_path):
     assert abs(r["cal_rx"] - 1800) < 30 and abs(r["cal_ry"] - 1650) < 30
     assert r["cal_turns"] > 1.5
     assert r["half_ok"] == 0                  # media vuelta no alcanza
+
+
+def _ident_exe(tmp_path):
+    return _build(tmp_path, "ident_main", [STUB / "ident_main.c", FW / "ident.c"])
+
+
+def test_ident_generator_matches_python(tmp_path):
+    """El generador de la STM32 y el de la GUI dan exactamente la misma entrada."""
+    from control_gui import ident as I
+    exe = _ident_exe(tmp_path)
+    cases = [
+        I.IdentConfig(type=I.STEP, u0=0, x=55.5, pre_ms=500, hold_ms=2000, post_ms=700),
+        I.IdentConfig(type=I.PRBS, u0=40, lo=30, hi=70, pre_ms=300, bit_ms=50, order=7, periods=2,
+                      binary=False, seed=12345, post_ms=200),
+        I.IdentConfig(type=I.PRBS, u0=0, lo=-20, hi=60, pre_ms=0, bit_ms=30, order=9, periods=1,
+                      binary=True, seed=99, post_ms=0),
+    ]
+    for c in cases:
+        args = [str(exe), "gen", str(c.type), f"{c.u0:g}", f"{c.x:g}", f"{c.lo:g}", f"{c.hi:g}",
+                str(c.pre_ms), str(c.hold_ms), str(c.post_ms), str(c.bit_ms), str(c.order),
+                str(c.periods), "1" if c.binary else "0", str(c.seed)]
+        out = subprocess.run(args, capture_output=True, text=True, check=True).stdout.split()
+        fw = [float(x) for x in out]
+        py = I.generate(c)
+        assert len(fw) == len(py) == c.total_ms() // 10
+        assert max(abs(a - b) for a, b in zip(fw, py)) < 1e-4
+        # misma semilla → misma secuencia siempre
+        assert (I.generate(c) == py).all()
+
+
+def test_ident_prbs_maximal_length():
+    from control_gui import ident as I
+    for order in range(5, 11):
+        s, seen = 1, set()
+        for _ in range((1 << order) - 1):
+            seen.add(s)
+            s, _ = I._lfsr_step(s, order)
+        assert s == 1 and len(seen) == (1 << order) - 1     # recorre todos los estados
+
+
+def test_ident_encode_roundtrip(tmp_path):
+    from control_gui import ident as I
+    exe = _ident_exe(tmp_path)
+    out = subprocess.run([str(exe), "enc"], capture_output=True, text=True, check=True).stdout.split()
+    l = [k * k - 3 * k for k in range(25)]
+    r = [-7 * k + (k % 5) * 40 for k in range(25)]
+    s, cs = I.encode(l, r)
+    assert out[0] == s and int(out[1], 16) == cs
+    d = I.decode(s)
+    assert [a for a, _ in d] == [l[0]] + [l[k] - l[k - 1] for k in range(1, 25)]

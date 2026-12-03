@@ -10,6 +10,7 @@ from __future__ import annotations
 import math
 import random
 
+from . import ident as ID
 from .nav import STATE_CODE, NavParams, PathFollower
 from .robot import RobotGeometry
 
@@ -126,6 +127,14 @@ class DemoPlant:
         self.nav_origin = (0.0, 0.0, 0.0)
         self._nav_last = None
         self._nav_t = 0.0
+        # identificación (I,…): ruedas de 1er orden con zona muerta
+        self.id_u: list[float] | None = None
+        self.id_log: list[tuple[int, int, int, int]] = []
+        self.id_state = 0
+        self.id_reason = 0
+        self.id_acc = 0.0
+        self.id_vl = self.id_vr = 0.0
+        self.id_el = self.id_er = 0.0
         self.set_track(DEFAULT_SEED)
 
     def set_track(self, seed) -> None:
@@ -203,6 +212,8 @@ class DemoPlant:
                 return f"OK pista {self.seed} ({len(self.boxes)} obstaculos)"
             if c == "?":
                 return "INFO,beatrix-demo fw=sim-2 segs_max=128"
+            if c == "I" and len(parts) >= 2:
+                return self._ident_cmd(parts)
             if c == "Q" and len(parts) >= 2:
                 sub = parts[1].upper()
                 if sub == "C":
@@ -328,8 +339,89 @@ class DemoPlant:
             w = 0.3
         return max(0.1, v), w
 
+    # ------------------------------------------------ identificación (I,…)
+    def _ident_cmd(self, parts: list[str]) -> str | None:
+        sub = parts[1].upper()
+        a = [float(x) for x in parts[2:] if x]
+        if sub == "S":
+            if self.id_state == 1:
+                return "IDX,ya hay una prueba corriendo"
+            if a and int(a[0]) == ID.STEP and len(a) >= 7:
+                cfg = ID.IdentConfig(type=ID.STEP, u0=a[1], x=a[2], pre_ms=int(a[3]), hold_ms=int(a[4]),
+                                     post_ms=int(a[5]))
+            elif a and int(a[0]) == ID.PRBS and len(a) >= 12:
+                cfg = ID.IdentConfig(type=ID.PRBS, u0=a[1], lo=a[2], hi=a[3], pre_ms=int(a[4]),
+                                     bit_ms=int(a[5]), order=int(a[6]), periods=int(a[7]),
+                                     binary=a[8] > 0.5, seed=int(a[9]), post_ms=int(a[10]))
+            else:
+                return "IDX,I,S: faltan valores"
+            err = cfg.check()
+            if err:
+                return "IDX," + err
+            self.id_u = [float(x) for x in ID.generate(cfg)]
+            self.id_log, self.id_state, self.id_acc = [], 1, 0.0
+            self.id_vl = self.id_vr = self.id_el = self.id_er = 0.0
+            return f"IDS,{cfg.total_ms()}"
+        if sub == "A":
+            if self.id_state == 1:
+                self._ident_finish(1)
+            return None
+        if sub == "Q":
+            return f"IDQ,{self.id_state},{len(self.id_log)}"
+        if sub == "D":
+            if self.id_state != 2:
+                return "IDX,no hay datos de identificacion"
+            n = len(self.id_log)
+            nb = (n + ID.BLOCK - 1) // ID.BLOCK
+            blocks = [int(a[0])] if a else list(range(nb))
+            if not a:
+                self.events.append(f"IDH,{n},{ID.TICK_MS},{self.id_reason}")
+            for b in blocks:
+                k0, k1 = b * ID.BLOCK, min(n, (b + 1) * ID.BLOCK)
+                for k in range(k0, k1):
+                    if k == 0 or self.id_log[k][:2] != self.id_log[k - 1][:2]:
+                        self.events.append(f"IDP,{k},{self.id_log[k][0]},{self.id_log[k][1]}")
+                prev = self.id_log[k0 - 1][2:] if k0 else (0, 0)
+                s, cs = ID.encode([r[2] for r in self.id_log[k0:k1]], [r[3] for r in self.id_log[k0:k1]],
+                                  prev[0], prev[1])
+                if random.random() < 0.03 and not a:      # demo: a veces se pierde un bloque
+                    continue
+                self.events.append(f"IDB,{b},{s},{cs:02X}")
+            self.events.append(f"IDE,{nb}")
+            return None
+        return "IDX,usa I,S I,A I,D o I,Q"
+
+    def _ident_finish(self, reason: int) -> None:
+        self.id_state, self.id_reason = 2, reason
+        self.events.append(f"IDF,{len(self.id_log)},{reason}")
+
+    def _ident_step(self, dt: float) -> None:
+        self.id_acc += dt
+        while self.id_state == 1 and self.id_acc >= ID.TICK_MS / 1000:
+            self.id_acc -= ID.TICK_MS / 1000
+            k = len(self.id_log)
+            if k >= len(self.id_u):
+                self._ident_finish(0)
+                return
+            raw = int(ID.pct_to_raw(self.id_u[k]))
+            h = ID.TICK_MS / 1000
+
+            def target(p, gain):                         # zona muerta de 12 %, 650 mm/s a tope
+                pct = p / ID.PWM_MAX * 100
+                if abs(pct) < 12:
+                    return 0.0
+                return math.copysign((abs(pct) - 12) / 88 * gain, pct)
+            self.id_vl += h * (target(raw, 650) - self.id_vl) / 0.12
+            self.id_vr += h * (target(raw, 620) - self.id_vr) / 0.14
+            mm = ID.mm_per_tick(493.8, 102)
+            self.id_el += self.id_vl * h / mm + random.gauss(0, 0.3)
+            self.id_er += self.id_vr * h / mm + random.gauss(0, 0.3)
+            self.id_log.append((raw, raw, int(self.id_el), int(self.id_er)))
+
     def step(self, dt: float) -> tuple[float, float, float]:
         self.t += dt
+        if self.id_state == 1:
+            self._ident_step(dt)
         # lazo de control r/y/u (demo)
         if self.mode == 0:
             e = self.r - self.y

@@ -21,14 +21,15 @@ GUI Beatrix es el programa de escritorio para manejar y revisar a **Beatrix**, e
 4. [Modos: Auto, Manual y Evasión](#4-modos-auto-manual-y-evasión)
 5. [Grabar una rutina](#5-grabar-una-rutina)
 6. [Pestaña Rutinas](#6-pestaña-rutinas)
-7. [Pestaña Robot](#7-pestaña-robot)
-8. [Pestaña Pines](#8-pestaña-pines)
-9. [Pestaña Parámetros](#9-pestaña-parámetros)
-10. [Pestaña Respuesta](#10-pestaña-respuesta)
-11. [Atajos de teclado](#11-atajos-de-teclado)
-12. [Dónde se guardan las cosas](#12-dónde-se-guardan-las-cosas)
-13. [Lo que necesita el firmware](#13-lo-que-necesita-el-firmware)
-14. [Problemas comunes](#14-problemas-comunes)
+7. [Pestaña Planta (identificación)](#7-pestaña-planta-identificación)
+8. [Pestaña Robot](#8-pestaña-robot)
+9. [Pestaña Pines](#9-pestaña-pines)
+10. [Pestaña Parámetros](#10-pestaña-parámetros)
+11. [Pestaña Respuesta](#11-pestaña-respuesta)
+12. [Atajos de teclado](#12-atajos-de-teclado)
+13. [Dónde se guardan las cosas](#13-dónde-se-guardan-las-cosas)
+14. [Lo que necesita el firmware](#14-lo-que-necesita-el-firmware)
+15. [Problemas comunes](#15-problemas-comunes)
 
 ---
 
@@ -228,7 +229,27 @@ Los dos íconos a la derecha de los botones de reproducción:
 - **‹›  .h**: arreglo de C (`static const BeatrixSegment routine_x[] = {...}`) para dejar la rutina fija dentro del firmware.
 - **Archivo  .json**: copia del archivo, por ejemplo para pasársela a alguien del equipo.
 
-## 7. Pestaña Robot
+## 7. Pestaña Planta (identificación)
+
+Pruebas para identificar la planta **PWM → velocidad de rueda**. Las corre la STM32 sola, en lazo abierto y con el mismo PWM en las dos ruedas: genera la entrada, guarda 100 muestras por segundo en su RAM (hasta 40 s) y al terminar la GUI las descarga. Si el Bluetooth se cae a media prueba los datos no se pierden: reconecta y pulsa **Volver a descargar**.
+
+**Escalón**: PWM inicial → **x** durante la duración del escalón → PWM inicial otra vez.
+
+**PRBS**: PWM inicial, luego una secuencia pseudoaleatoria de orden *n* (2ⁿ − 1 bits de *tiempo de bit* cada uno, repetida *periodos* veces) y PWM inicial al final.
+- *Aleatorios entre x y y* (APRBS): en cada cambio de la PRBS sortea un nivel nuevo entre x e y. Sirve para ver la no linealidad (zona muerta, ganancia que cambia).
+- *Solo x y y*: PRBS binaria clásica.
+- Con la misma **semilla** la secuencia es idéntica en cada repetición y en cada corrida. La gráfica de arriba muestra exactamente lo que se va a aplicar.
+
+**Repeticiones**: corre la misma prueba N veces. Con *Pausar entre repeticiones* espera a que regreses el robot y pulses **Continuar**; si no, espera el descanso y sigue sola. *Detener si hay obstáculo enfrente* corta la prueba si algo queda a menos de `d_stop` (los datos hasta ahí sí se guardan).
+
+**Archivos** (en `Documentos/Beatrix/identificacion/<fecha>_<prueba>/`):
+- `repNN.csv` por repetición y `todas.csv` con todas, columnas `rep, t_s, pwm_l_pct, pwm_r_pct, enc_l, enc_r, vel_l_mm_s, vel_r_mm_s, v_long_mm_s`.
+- `info.txt` con la configuración, el comando exacto y cómo cargarlo en MATLAB.
+- Las velocidades salen de los encoders por diferencia centrada (±10 ms) con `cpr_l`, `cpr_r` y `wheel_mm` de Parámetros; `v_long_mm_s` es el promedio de las dos.
+
+> La rampa de PWM no se aplica durante la prueba (el escalón tiene que ser escalón). Si los arranques fuertes tiran el Bluetooth, no importa: los datos quedan en la STM32. Para la prueba en el piso deja espacio: a 50 % el robot avanza ~0.35 m por segundo.
+
+## 8. Pestaña Robot
 
 ![](img/robot.png)
 
@@ -266,7 +287,7 @@ Tarjeta en la columna derecha de la pestaña Robot:
 
 > El mapa solo se mueve si el firmware manda la línea `TEL` (ver [sección 13](#13-lo-que-necesita-el-firmware)). En modo Demo también aparecen las paredes y los obstáculos de la pista simulada.
 
-## 8. Pestaña Pines
+## 9. Pestaña Pines
 
 ![](img/pines.png)
 
@@ -298,7 +319,7 @@ Aquí se define **a qué pin de la Nucleo va cada sensor**. Si conectaste algo m
 
 > **Qué se puede cambiar en caliente y qué no.** Los encoders (timer en modo encoder), el I2C del IMU, el UART del Bluetooth y el PWM de los motores dependen de la configuración del `.ioc`. Para esos hay que cambiar el pin en CubeMX, regenerar el código y volver a compilar; la pestaña te dice si el pin nuevo sirve antes de que lo hagas.
 
-## 9. Pestaña Parámetros
+## 10. Pestaña Parámetros
 
 ![](img/parametros.png)
 
@@ -326,7 +347,7 @@ Medidas para la odometría y la vista previa. El diámetro de rueda (104.1 mm) y
 - **Guardar cada sesión en CSV**: guarda todo lo que llega en `logs/`, en dos archivos (control y telemetría). Útil para el reporte.
 - **Cuenta regresiva**, **Quitar pausas** y **Reconectar solo**.
 
-## 10. Pestaña Respuesta
+## 11. Pestaña Respuesta
 
 - Gráfica de arriba: **r** (punteada) y **y**, más el **error** si activas la casilla. Gráfica de abajo: **u**.
 - **Ventana**: cuántos segundos se ven.
@@ -335,7 +356,7 @@ Medidas para la odometría y la vista previa. El diámetro de rueda (104.1 mm) y
 - **Exportar CSV** guarda los datos (t, r, y, u) y **Imagen** guarda la gráfica en PNG.
 - **Último escalón** (columna de la derecha) calcula **Mp**, **tr** (10–90 %), **ts** (banda del 2 %) y el **error en estado estacionario** del último cambio de referencia.
 
-## 11. Atajos de teclado
+## 12. Atajos de teclado
 
 | Atajo | Acción |
 |---|---|
@@ -344,10 +365,10 @@ Medidas para la odometría y la vista previa. El diámetro de rueda (104.1 mm) y
 | **Ctrl+R** | Empezar / terminar grabación |
 | **F5** | Reproducir la rutina seleccionada |
 | **Ctrl+1 / 2 / 3** | Modo Auto / Manual / Evasión |
-| **Alt+1 … 5** | Pestañas Respuesta / Robot / Rutinas / Pines / Parámetros |
+| **Alt+1 … 6** | Pestañas Respuesta / Robot / Rutinas / Planta / Pines / Parámetros |
 | **F1** | Este manual |
 
-## 12. Dónde se guardan las cosas
+## 13. Dónde se guardan las cosas
 
 Todo va a **Documentos\Beatrix** (se puede cambiar en Parámetros → Datos):
 
@@ -375,7 +396,7 @@ Las rutinas se guardan en **JSON** porque es texto legible, se puede editar a ma
 
 Cada segmento es `[v, w, duración en s]`.
 
-## 13. Lo que necesita el firmware
+## 14. Lo que necesita el firmware
 
 Los archivos están en `firmware/stm32/` del repo: `ctrl_link.c/.h` y `nav.c/.h` (cópialos a `Core/Src` y `Core/Inc`), `beatrix_pins.h` (se genera desde la pestaña Pines) y `main_example.c` (muestra dónde va cada cosa). En resumen:
 
@@ -401,7 +422,7 @@ while (1) {
 
 El protocolo completo está en el README.
 
-## 14. Problemas comunes
+## 15. Problemas comunes
 
 | Síntoma | Qué revisar |
 |---|---|

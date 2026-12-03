@@ -97,3 +97,17 @@ Cada 0.5 s la STM32 manda `MAG,rumbo,|B|,estado,bias,inclinación`; la pestaña 
 El firmware manda y recibe lo mismo por el HC-05 (USART3, PC10/PC11) y por el cable USB del ST-Link (USART2, PA2/PA3), los dos a 9600 baud. En la GUI elige **[BT]** o **[USB]** (Windows: *STMicroelectronics STLink Virtual COM Port*; Mac: `usbmodem…`; Linux: `/dev/ttyACM0`). Usa uno a la vez: si los dos mandan comandos, se mezclan.
 
 El USB sirve para depurar en la mesa o cuando el Bluetooth falla. Con el cable puesto, prueba con las ruedas en el aire.
+
+## Identificación de la planta (`I,…`)
+
+La pestaña **Planta** de la GUI usa estos comandos; la STM32 genera la entrada (`ident.c`), la aplica en lazo abierto a las dos ruedas (sin rampa ni PI) y guarda 100 muestras/s en RAM (hasta 4000 = 40 s, 48 KB).
+
+| Comando | Qué hace |
+|---|---|
+| `I,S,1,u0,x,pre_ms,hold_ms,post_ms,obst` | Escalón u0 → x → u0 |
+| `I,S,2,u0,lo,hi,pre_ms,bit_ms,orden,periodos,binaria,semilla,post_ms,obst` | PRBS (binaria = 1) o APRBS (binaria = 0) entre lo y hi |
+| `I,A` | Aborta (guarda lo que lleva) |
+| `I,D` / `I,D,b` | Descarga todo / reenvía el bloque b |
+| `I,Q` | Estado: `IDQ,estado,n` |
+
+Respuestas: `IDS,total_ms`, `IDF,n,motivo` (0 completa, 1 paro, 2 obstáculo, 3 falla), y en la descarga `IDH,n,10,motivo`, `IDP,k,pwm_l,pwm_r` (cuando cambia el PWM), `IDB,b,datos,checksum` (20 muestras, 4 letras cada una con los Δ de los dos encoders) y `IDE,bloques`. Errores: `IDX,mensaje`. La GUI tiene una copia exacta del generador (`control_gui/ident.py`) y una prueba compara las dos.

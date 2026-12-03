@@ -176,6 +176,19 @@ static void set_param(const char *name, float v)
 }
 
 __attribute__((weak)) void CtrlLink_OnInfo(void) {}
+__attribute__((weak)) void CtrlLink_OnCommand(const char *line) { (void)line; queue_msg("ERR comando no soportado", NULL); }
+
+static void routine_stop(uint8_t notify);
+
+void CtrlLink_RoutineAbort(void)
+{
+    routine_stop(1);
+}
+
+uint8_t CtrlLink_QueueFree(void)
+{
+    return (uint8_t)(MSGQ_N - s_msgq_count);
+}
 
 void CtrlLink_SetParam(const char *name, float value)
 {
@@ -398,6 +411,9 @@ static void handle_line(char *l)
             break;
         }
         ctrl.rx_count++;
+        break;
+    case 'I': case 'i':
+        CtrlLink_OnCommand(l);                             /* identificación: lo atiende main.c */
         break;
     default:
         break;

@@ -364,3 +364,40 @@ def test_mag_lines_and_compass_card():
     names = [p[0] for p in DEFAULT_PARAMS]
     assert len(names) <= 32 and all(len(n) <= 11 for n in names)   # caben en ctrl_link
     assert {"mag_k", "mag_rx", "cpr_l", "wheel_mm"} <= set(names)
+
+
+def test_ident_demo_roundtrip_and_csv(tmp_path):
+    """Demo: corre una APRBS, descarga (con bloques perdidos), arma el CSV y repite igual."""
+    from control_gui import ident as I
+    from control_gui.sim import DemoPlant
+    cfg = I.IdentConfig(type=I.PRBS, u0=0, lo=30, hi=70, pre_ms=200, bit_ms=50, order=6, periods=1,
+                        seed=777, post_ms=200)
+    assert cfg.check() is None and cfg.command().startswith("I,S,2,0,30,70,200,50,6,1,0,777,200,1")
+    outs = []
+    for _rep in range(2):
+        p = DemoPlant()
+        assert p.command(cfg.command()).startswith("IDS,")
+        for _ in range(int(cfg.total_ms() / 5) + 10):
+            p.step(0.005)
+        assert p.pop_events() == [f"IDF,{cfg.total_ms() // 10},0"]
+        p.command("I,D")
+        d = I.Download()
+        for line in p.pop_events():
+            ev = P.parse_event(line)
+            assert ev[0] == "ident"
+            assert d.feed(ev[1], ev[2])
+        for b in d.missing():                      # el demo pierde bloques a propósito
+            p.command(f"I,D,{b}")
+            for line in p.pop_events():
+                ev = P.parse_event(line)
+                d.feed(ev[1], ev[2])
+        assert d.complete() and d.n == cfg.total_ms() // 10
+        rows = I.to_rows(1, d, I.mm_per_tick(493.87, 102), I.mm_per_tick(493.69, 102))
+        outs.append([r[2] for r in rows])
+        assert rows[-1][4] > 0 and abs(rows[50][8] - (rows[50][6] + rows[50][7]) / 2) < 0.02
+        I.write_csv(tmp_path / "r.csv", rows)
+        assert (tmp_path / "r.csv").read_text().splitlines()[0] == ",".join(I.HEADER)
+    assert outs[0] == outs[1]                       # misma entrada en cada repetición
+    bad = P.parse_event("IDX,prueba muy larga para la RAM")
+    assert bad == ("ident", "IDX", ["prueba muy larga para la RAM"])
+    assert I.IdentConfig(type=I.STEP, hold_ms=60000).check() is not None   # no cabe en RAM

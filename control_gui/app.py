@@ -39,12 +39,13 @@ from .ui_params import ParamsTab
 from .ui_pins import PinsTab
 from .ui_robot import RobotTab
 from .ui_routines import RoutinesTab, fmt_dur
+from .ui_ident import IdentTab
 
 BAUDS = ["9600", "19200", "38400", "57600", "115200", "230400", "460800"]
 TIME_MODES = [("Auto", "auto"), ("Reloj de la PC", "pc"), ("t del MCU en s", "s"),
               ("t del MCU en ms", "ms")]
-TABS = [("Respuesta", "activity"), ("Robot", "map"), ("Rutinas", "route"), ("Pines", "cpu"),
-        ("Parámetros", "sliders")]
+TABS = [("Respuesta", "activity"), ("Robot", "map"), ("Rutinas", "route"), ("Planta", "crosshair"),
+        ("Pines", "cpu"), ("Parámetros", "sliders")]
 
 
 class DPad(QWidget):
@@ -231,6 +232,8 @@ class MainWindow(QMainWindow):
         self.stack.addWidget(self.robot_tab)
         self.routines_tab = RoutinesTab(self)
         self.stack.addWidget(self.routines_tab)
+        self.ident_tab = IdentTab(self)
+        self.stack.addWidget(self.ident_tab)
         self.pins_tab = PinsTab(self)
         self.stack.addWidget(self.pins_tab)
         self.params_tab = ParamsTab(self)
@@ -1216,6 +1219,8 @@ class MainWindow(QMainWindow):
                 if time.monotonic() - getattr(self, "_connected_at", 0.0) > 3.0:
                     self.log("err", f"La STM32 se reinició sola ({ev[1][13:].strip()}). Si pasa al "
                                     "mover los motores, es la alimentación: ver Problemas comunes.")
+        elif ev[0] == "ident":
+            self.ident_tab.on_ident(ev[1], ev[2])
         elif ev[0] == "mag":
             self.robot_tab.on_mag(*ev[1:])
         elif ev[0] == "magcal":
