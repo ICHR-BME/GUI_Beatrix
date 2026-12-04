@@ -3,6 +3,7 @@
  * cambia el otro (tests/test_firmware.py compara ambos paso a paso).
  */
 #include "nav.h"
+#include "control.h"
 #include <math.h>
 #include <stddef.h>
 
@@ -136,10 +137,9 @@ static void pursue(Nav_t *nav, float x, float y, float th, float offset, float l
         v *= fmaxf(0.35f, k);
     }
     float ld = fmaxf(1e-3f, hyp(tx - x, ty - y));
-    float w = v * 2.f * sinf(alpha) / ld;
-    /* casi alineado: derecho. Con la zona muerta del giro compensada en la STM32, un w
-     * diminuto se volvería un volantazo y el carro zigzaguearía sobre la línea */
-    if (fabsf(alpha) < DEG2RAD(3.f)) w = 0.f;
+    /* pure pursuit (control.c [5]); casi alineado (< 3°) va derecho para que la zona muerta
+     * del giro no lo haga zigzaguear sobre la línea */
+    float w = Control_PurePursuit(v, alpha, ld, DEG2RAD(3.f));
     float a = v / nav->v_max, b = w / nav->w_max;
     if (fabsf(b) > 1.f) { a /= fabsf(b); b = copysignf(1.f, b); }
     *vn = a;

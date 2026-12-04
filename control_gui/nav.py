@@ -154,7 +154,7 @@ class PathFollower:
         if front < p.d_slow:                       # obstáculo a la vista: más despacio
             v *= max(0.35, (front - p.d_stop) / max(1.0, p.d_slow - p.d_stop))
         ld = max(1e-3, math.hypot(tx - x, ty - y))
-        w = v * 2.0 * math.sin(alpha) / ld
+        w = v * 2.0 * math.sin(alpha) / ld          # pure pursuit, igual que control.c [5]
         if abs(alpha) < math.radians(3):            # casi alineado: derecho (sin zigzag por la zona muerta)
             w = 0.0
         vn, wn = v / self.v_max, w / self.w_max

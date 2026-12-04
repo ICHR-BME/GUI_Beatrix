@@ -32,6 +32,7 @@
 #include "ctrl_link.h"
 #include "nav.h"
 #include "heading.h"
+#include "control.h"          /* todas las leyes de control: ver control.h */
 #include "sensors.h"
 #include "ident.h"
 #include <stdlib.h>
@@ -41,9 +42,6 @@
 
 /* Private typedef -----------------------------------------------------------*/
 /* USER CODE BEGIN PTD */
-typedef struct {
-    float kp, ki, integral;
-} SpeedPI;
 /* USER CODE END PTD */
 
 /* Private define ------------------------------------------------------------*/
@@ -96,9 +94,9 @@ static volatile uint8_t tick_flag = 0;
 static int32_t enc_l = 0, enc_r = 0;
 static float   speed_l = 0.f, speed_r = 0.f;      /* mm/s */
 
-/* PI de velocidad (ganancias de PWM_challenge; se cambian con K,kp_l / ki_l / kp_r / ki_r) */
-static SpeedPI pi_l = {0.2659f, 1.4436f, 0.f};
-static SpeedPI pi_r = {0.3267f, 1.4402f, 0.f};
+/* PI de velocidad de cada rueda (control.c [1]); se cambian con K,kp_l / ki_l / kp_r / ki_r */
+static PI_t    pi_l = {0.2659f, 1.4436f, 0.f, PWM_MAX};
+static PI_t    pi_r = {0.3267f, 1.4402f, 0.f, PWM_MAX};
 static float   pwm_l = 0.f, pwm_r = 0.f;          /* −999…999 */
 static float   tgt_l = 0.f, tgt_r = 0.f;          /* mm/s, lo que persigue el PI */
 static uint8_t use_pi = 0;                        /* 1: este ciclo los motores van por PI */
@@ -161,13 +159,6 @@ static void MX_TIM5_Init(void);
  * HC-05. Frenar a 0 (motors_stop) sigue siendo inmediato. */
 static uint8_t id_raw = 0;                            /* identificación: PWM sin rampa */
 
-static float ramp_to(float cur, float want, float max_step)
-{
-    if (want > cur + max_step) return cur + max_step;
-    if (want < cur - max_step) return cur - max_step;
-    return want;
-}
-
 static void motor_out(float l, float r)               /* PWM en −999…999 */
 {
     static uint32_t last_ms = 0;
@@ -182,8 +173,8 @@ static void motor_out(float l, float r)               /* PWM en −999…999 */
     if (r < -PWM_MAX) r = -PWM_MAX;
     if (ramp > 0.f && !id_raw && !(l == 0.f && r == 0.f && pwm_l == 0.f && pwm_r == 0.f)) {
         const float step = ramp * PWM_MAX * dt;
-        l = ramp_to(pwm_l, l, step);
-        r = ramp_to(pwm_r, r, step);
+        l = Control_Ramp(pwm_l, l, step);                 /* control.c [6] */
+        r = Control_Ramp(pwm_r, r, step);
     }
     /* L298N: IN1=1/IN2=0 avanza el izquierdo, IN3=1/IN4=0 el derecho (como forward()) */
     HAL_GPIO_WritePin(IN1_GPIO_Port, IN1_Pin, l >= 0.f ? GPIO_PIN_SET : GPIO_PIN_RESET);
@@ -200,100 +191,13 @@ static void motors_stop(void)
 {
     pwm_l = pwm_r = 0.f;                                  /* sin rampa: frena ya */
     motor_out(0.f, 0.f);
-    pi_l.integral = pi_r.integral = 0.f;
+    PI_Reset(&pi_l);
+    PI_Reset(&pi_r);
     tgt_l = tgt_r = 0.f;
     ol_l = ol_r = 0.f;
 }
 
-/* PI de PWM_challenge, ahora con signo: anti-windup que solo integra si no se satura
- * o si el error regresa hacia el rango. */
-static float pi_step(SpeedPI *pi, float error, float dt)
-{
-    float p = pi->kp * error;
-    float next = pi->integral + pi->ki * error * dt;
-    float out = p + next;
-    if ((out <= PWM_MAX && out >= -PWM_MAX) || (out > PWM_MAX && error < 0.f) || (out < -PWM_MAX && error > 0.f))
-        pi->integral = next;
-    out = p + pi->integral;
-    if (out >  PWM_MAX) out =  PWM_MAX;
-    if (out < -PWM_MAX) out = -PWM_MAX;
-    return out;
-}
-
 /* Mezcla diferencial: v avance, w giro (w > 0 = izquierda), ambos en [−1, 1]. */
-/* ------------------------------------------------------------------ mantener rumbo
- * Lazo externo con el yaw del IMU: si se pide avanzar sin girar (|w| ≈ 0), fija el rumbo
- * en cuanto el robot deja de girar y corrige con w = hh_kp·error / hh_wg.
- *   hh_kp: rapidez de corrección (1/s, ~ frecuencia de cruce del lazo)
- *   hh_wg: ganancia de la planta, rad/s de giro real por unidad de w (fishhook: ≈ 3.8)
- * Funciona igual en lazo abierto o con el PI de ruedas (w es la misma fracción). */
-static HeadingHold_t hh;
-static float mm_per_tick(uint8_t right);
-
-static float heading_hold(float v, float w)
-{
-    static uint8_t last_src = 0;
-    uint8_t warn = 0;
-    const uint8_t on = CtrlLink_Param("hh_on", 1.f) > 0.5f;
-    /* fuente del rumbo: el IMU si está; si no, la diferencia de los encoders (patina más,
-     * pero mantiene el carro recto aunque una rueda sea más fuerte que la otra) */
-    const uint8_t src = (imu_ok && !isnan(yaw_deg)) ? 1u : 2u;
-    float yaw, rate;
-    if (src == 1u) {
-        yaw = yaw_deg;
-        rate = mpu.gz - hdg.bias;
-    } else {
-        const float track = CtrlLink_Param("track_mm", 197.1f);
-        yaw = ((float)enc_r * mm_per_tick(1) - (float)enc_l * mm_per_tick(0))
-              / (track > 1.f ? track : 1.f) * 57.29578f;
-        rate = (speed_r - speed_l) / (track > 1.f ? track : 1.f) * 57.29578f;
-    }
-    if (src != last_src) { hh.latched = 0; hh.wait = 0; hh.integ = 0.f; last_src = src; }
-    const float out = HeadingHold_Step(&hh, on, v, w, yaw, rate,
-                                       CtrlLink_Param("hh_kp", 2.f), CtrlLink_Param("hh_ki", 1.f),
-                                       CtrlLink_Param("hh_wg", 3.8f), TS_MS / 1000.f, &warn);
-    if (warn) {
-        static uint32_t last = 0;
-        if (HAL_GetTick() - last > 5000u) {
-            last = HAL_GetTick();
-            CtrlLink_Print("ERR ir recto: el rumbo se alejo 30 grados. Revisa yaw_sign");
-        }
-    }
-    return out;
-}
-
-/* Zona muerta del giro: con las ruedas traseras pegadas al piso, una diferencia chica entre
- * ruedas no hace girar al carro. Cualquier giro pedido (|w| > 0.02) arranca en w_dz y crece
- * hasta 1; así 10 % de giro ya mueve al carro. w_dz = 0 lo desactiva.
- * Ajuste: modo manual, Giro al 10 %, W+A; sube w_dz hasta que apenas empiece a girar. */
-static float turn_dz(float w)
-{
-    const float dz = CtrlLink_Param("w_dz", 0.25f);
-    const float a = fabsf(w);
-    if (dz <= 0.f || a <= 0.02f) return w;
-    float o = dz + (1.f - dz) * a;
-    if (o > 1.f) o = 1.f;
-    return copysignf(o, w);
-}
-
-static void drive_vw(float v, float w)
-{
-    float l = v - w, r = v + w;
-    float m = fmaxf(1.f, fmaxf(fabsf(l), fabsf(r)));
-    l /= m;
-    r /= m;
-    if (CtrlLink_Param("drive_pi", 0.f) > 0.5f) {       /* por velocidad con el PI */
-        const float vmax = CtrlLink_Param("vmax_mm", 600.f);
-        use_pi = 1;
-        tgt_l = l * vmax;
-        tgt_r = r * vmax;
-    } else {                                             /* lazo abierto (por defecto) */
-        use_pi = 0;
-        ol_l = l;
-        ol_r = r;
-    }
-}
-
 /* ------------------------------------------------------------------ encoders */
 static void read_encoders(void)
 {
@@ -740,7 +644,8 @@ void CtrlLink_OnCommand(const char *line)
         motors_stop();
         fault = 0;
         Ident_Init(&id_gen, &c);
-        pi_l.integral = pi_r.integral = 0.f;
+        PI_Reset(&pi_l);
+        PI_Reset(&pi_r);
         id_total = Ident_TotalMs(&c) / IDENT_TICK_MS;
         id_n = 0;
         id_dump = 0;
@@ -881,6 +786,83 @@ static void runaway_check(void)
     }
 }
 
+/* ==================================================================================
+ *  LAZO DE CONTROL  —  aquí solo se CONECTAN los controladores de control.c
+ *
+ *  Cada 10 ms (100 Hz), control_step():
+ *    1. elige la fuente de (v, w): identificación · seguir ruta [5] · rutina · manual · evasión
+ *    2. turn_dz()       → [3] zona muerta del giro
+ *    3. heading_hold()  → [4] lazo externo de rumbo (yaw del IMU o, sin IMU, de los encoders)
+ *    4. drive_vw()      → [2] mezcla v/w → ruedas; lazo abierto (PWM) o [1] PI por rueda a 20 Hz
+ *    5. motor_out()     → [6] rampa de PWM y salida al L298N
+ *  Los números [n] son los bloques de control.h.
+ * ================================================================================== */
+
+/* ------------------------------------------------------------------ mantener rumbo
+ * Lazo externo con el yaw del IMU: si se pide avanzar sin girar (|w| ≈ 0), fija el rumbo
+ * en cuanto el robot deja de girar y corrige con w = hh_kp·error / hh_wg.
+ *   hh_kp: rapidez de corrección (1/s, ~ frecuencia de cruce del lazo)
+ *   hh_wg: ganancia de la planta, rad/s de giro real por unidad de w (fishhook: ≈ 3.8)
+ * Funciona igual en lazo abierto o con el PI de ruedas (w es la misma fracción). */
+static HeadingHold_t hh;
+static float mm_per_tick(uint8_t right);
+
+static float heading_hold(float v, float w)
+{
+    static uint8_t last_src = 0;
+    uint8_t warn = 0;
+    const uint8_t on = CtrlLink_Param("hh_on", 1.f) > 0.5f;
+    /* fuente del rumbo: el IMU si está; si no, la diferencia de los encoders (patina más,
+     * pero mantiene el carro recto aunque una rueda sea más fuerte que la otra) */
+    const uint8_t src = (imu_ok && !isnan(yaw_deg)) ? 1u : 2u;
+    float yaw, rate;
+    if (src == 1u) {
+        yaw = yaw_deg;
+        rate = mpu.gz - hdg.bias;
+    } else {
+        const float track = CtrlLink_Param("track_mm", 197.1f);
+        yaw = ((float)enc_r * mm_per_tick(1) - (float)enc_l * mm_per_tick(0))
+              / (track > 1.f ? track : 1.f) * 57.29578f;
+        rate = (speed_r - speed_l) / (track > 1.f ? track : 1.f) * 57.29578f;
+    }
+    if (src != last_src) { hh.latched = 0; hh.wait = 0; hh.integ = 0.f; last_src = src; }
+    const float out = HeadingHold_Step(&hh, on, v, w, yaw, rate,
+                                       CtrlLink_Param("hh_kp", 2.f), CtrlLink_Param("hh_ki", 1.f),
+                                       CtrlLink_Param("hh_wg", 3.8f), TS_MS / 1000.f, &warn);
+    if (warn) {
+        static uint32_t last = 0;
+        if (HAL_GetTick() - last > 5000u) {
+            last = HAL_GetTick();
+            CtrlLink_Print("ERR ir recto: el rumbo se alejo 30 grados. Revisa yaw_sign");
+        }
+    }
+    return out;
+}
+
+/* [3] zona muerta del giro (control.c): w_dz es el giro mínimo que de verdad mueve al carro.
+ * Ajuste: modo manual, Giro al 10 %, W+A; sube w_dz hasta que apenas empiece a girar. */
+static float turn_dz(float w)
+{
+    return Control_TurnDeadzone(w, CtrlLink_Param("w_dz", 0.25f));
+}
+
+/* [2] mezcla v/w → ruedas, y luego lazo abierto (PWM directo) o [1] PI de cada rueda */
+static void drive_vw(float v, float w)
+{
+    float l, r;
+    Control_MixVW(v, w, &l, &r);
+    if (CtrlLink_Param("drive_pi", 0.f) > 0.5f) {       /* por velocidad con el PI */
+        const float vmax = CtrlLink_Param("vmax_mm", 600.f);
+        use_pi = 1;
+        tgt_l = l * vmax;
+        tgt_r = r * vmax;
+    } else {                                             /* lazo abierto (por defecto) */
+        use_pi = 0;
+        ol_l = l;
+        ol_r = r;
+    }
+}
+
 static void control_step(uint32_t k)
 {
     read_encoders();
@@ -961,7 +943,7 @@ static void control_step(uint32_t k)
             if (tgt_l == 0.f && tgt_r == 0.f) {
                 motors_stop();
             } else {
-                motor_out(pi_step(&pi_l, tgt_l - speed_l, dt), pi_step(&pi_r, tgt_r - speed_r, dt));
+                motor_out(PI_Step(&pi_l, tgt_l - speed_l, dt), PI_Step(&pi_r, tgt_r - speed_r, dt));
                 runaway_check();
             }
         }
@@ -969,7 +951,8 @@ static void control_step(uint32_t k)
         u_out = 0.5f * (pwm_l + pwm_r);
     }
     if (!fault && !use_pi && id_state != 1) {
-        pi_l.integral = pi_r.integral = 0.f;
+        PI_Reset(&pi_l);
+        PI_Reset(&pi_r);
         motor_out(ol_l * PWM_MAX, ol_r * PWM_MAX);
         if (!auto_pi) u_out = 0.5f * (pwm_l + pwm_r);
     }

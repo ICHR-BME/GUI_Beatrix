@@ -69,7 +69,7 @@ def _record(seed, route, v_cruise=0.5, seconds=40.0):
     (6, [(0, 0), (1.2, 0), (1.2, -1.2), (2.6, -1.2), (2.6, -2.0)]),
 ])
 def test_nav_c_matches_python(tmp_path, seed, route):
-    exe = _build(tmp_path, "nav_main", [STUB / "nav_main.c", FW / "nav.c"])
+    exe = _build(tmp_path, "nav_main", [STUB / "nav_main.c", FW / "nav.c", FW / "control.c"])
     wp, g, p, rows = _record(seed, route)
     assert any(r[1][2] == STATE_C[N.TURN] for r in rows) or seed == 4  # casi todas esquivan algo
     inp = [f"{len(wp)} {p.v_cruise} {p.d_stop} {p.d_slow} {g.v_max} {g.w_max}"]
@@ -108,7 +108,7 @@ def test_ctrl_link_path_commands(tmp_path):
 
 def test_heading_fusion(tmp_path):
     """heading.c: bias aprendido quieto, brújula corrige deriva, ignora campo deformado, calibra."""
-    exe = _build(tmp_path, "heading_main", [STUB / "heading_main.c", FW / "heading.c"])
+    exe = _build(tmp_path, "heading_main", [STUB / "heading_main.c", FW / "heading.c", FW / "control.c"])
     out = subprocess.run([str(exe)], capture_output=True, text=True, check=True).stdout
     r = {k: float(v) for k, v in (ln.split() for ln in out.strip().splitlines())}
     assert abs(r["still_drift"]) < 1.0 and abs(r["still_bias"] - 1.0) < 0.05
@@ -198,3 +198,9 @@ def test_ident_encode_roundtrip(tmp_path):
     acc = list(itertools.accumulate(d, lambda a, b: tuple(x + y for x, y in zip(a, b))))
     assert [a[:5] for a in acc] == [x[:5] for x in v]           # diferencias
     assert [r[5] for r in d] == [x[5] for x in v]               # el giro va absoluto
+
+
+def test_control_laws(tmp_path):
+    exe = _build(tmp_path, "control_main", [STUB / "control_main.c", FW / "control.c"])
+    out = subprocess.run([str(exe)], capture_output=True, text=True).stdout.strip()
+    assert out == "ok", out

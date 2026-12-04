@@ -2,6 +2,7 @@
 #include <math.h>
 #include <stdio.h>
 #include "heading.h"
+#include "control.h"
 
 #define DT 0.01f
 #define D2R 0.01745329252f
