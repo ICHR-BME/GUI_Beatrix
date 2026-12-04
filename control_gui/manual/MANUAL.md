@@ -98,6 +98,8 @@ Escribe la **referencia r** y pulsa **Enviar** (o Enter). *r = 0*, *Invertir* y 
 
 **Avanzar X m** (debajo): escribe la distancia y pulsa **Ir** (o Enter). El carro avanza en línea recta desde donde está, a la **Velocidad** de arriba, y se detiene solo. Por dentro es una ruta recta de dos puntos que sigue la STM32 con la odometría (en Demo la sigue la PC), así que la exactitud depende de `wheel_mm` calibrado: con encoders bien calibrados queda a unos pocos cm. Si algo queda enfrente se detiene y espera; con **Esquivar** marcado lo rodea y vuelve a la línea (si el obstáculo tapa la meta, llegar a 35 cm cuenta como llegar). Espacio lo detiene en cualquier momento.
 
+**Velocidad en vivo**: el slider **Velocidad** se puede mover mientras el carro avanza, en manual y también durante **Avanzar X m** o **Seguir ruta** (en la STM32 o en la PC). Con el teclado: **Q** o **−** baja 5 %, **E** o **+** sube 5 % (se pueden mantener presionadas). Al arrancar una ruta el slider se pone en la velocidad con la que arranca. En la STM32 viaja como el parámetro `nav_v` (fracción de `v_max`); hace falta el firmware de esta versión.
+
 **Giro y giro mínimo (`w_dz`)**: el deslizador *Giro* solo cambia qué tan fuerte gira con A/D; *Seguir ruta* y *Evasión* calculan su propio giro. Como las ruedas traseras agarran mucho, una diferencia chica entre ruedas no hace girar al carro: la STM32 hace que cualquier giro pedido arranque en `w_dz` (0.25 por defecto) y de ahí crezca. Para ajustarlo: Manual, Giro al 10 %, avanza con W+A y sube `w_dz` de 0.05 en 0.05 hasta que el carro apenas empiece a girar. Si en *Seguir ruta* zigzaguea sobre la línea, bájalo.
 
 | Tecla | Acción |

@@ -92,6 +92,7 @@ class KeyFilter(QObject):
 
     MAP = {Qt.Key_W: "up", Qt.Key_Up: "up", Qt.Key_S: "down", Qt.Key_Down: "down",
            Qt.Key_A: "left", Qt.Key_Left: "left", Qt.Key_D: "right", Qt.Key_Right: "right"}
+    SPEED = {Qt.Key_Q: -5, Qt.Key_Minus: -5, Qt.Key_E: 5, Qt.Key_Plus: 5, Qt.Key_Equal: 5}
 
     def __init__(self, win: "MainWindow") -> None:
         super().__init__()
@@ -113,6 +114,10 @@ class KeyFilter(QObject):
         if et == QEvent.KeyPress and key in (Qt.Key_Space, Qt.Key_Escape):
             if not ev.isAutoRepeat():
                 self.win.emergency_stop()
+            return True
+        if et == QEvent.KeyPress and key in self.SPEED and (
+                self.win.mode == P.MODE_MANUAL or self.win.follower is not None or self.win.follow_onboard):
+            self.win.nudge_speed(self.SPEED[key])     # se puede mantener presionada
             return True
         if key in self.MAP and self.win.mode == P.MODE_MANUAL:
             if ev.isAutoRepeat():
@@ -415,7 +420,10 @@ class MainWindow(QMainWindow):
         self.speed_lbl = QLabel("50 %", objectName="muted")
         self.speed_lbl.setFixedWidth(38)
         self.speed_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
-        self.speed.valueChanged.connect(lambda x: self.speed_lbl.setText(f"{x} %"))
+        self.speed.valueChanged.connect(self._speed_changed)
+        self.speed.setToolTip("Velocidad al avanzar. Se puede cambiar en vivo, también mientras sigue una "
+                              "ruta o «Avanzar X m»: Q / − más lento, E / + más rápido (5 % por toque).")
+        self._speed_tx_pending = False
         ml.addLayout(row(QLabel("Velocidad", objectName="muted"), self.speed, self.speed_lbl, spacing=10))
         self.turn = QSlider(Qt.Horizontal)
         self.turn.setRange(10, 100)
@@ -457,7 +465,8 @@ class MainWindow(QMainWindow):
                                 "arriba, y se detiene (sigue una ruta recta con la odometría)",
                                 slot=self.advance_distance, ico="target"),
                          self.adv_avoid, spacing=8))
-        ml.addWidget(muted(f"W A S D o flechas · Espacio = paro · {key_label('Ctrl+R')} = grabar"))
+        ml.addWidget(muted(f"W A S D o flechas · Q / E = velocidad −/+ · Espacio = paro · "
+                           f"{key_label('Ctrl+R')} = grabar"))
         self.mode_pages.append(m)
         lay.addWidget(m)
 
@@ -944,6 +953,34 @@ class MainWindow(QMainWindow):
         else:
             self.log("sys", "No conectado.")
 
+    def _speed_changed(self, pct: int) -> None:
+        """Slider de Velocidad: en manual se usa en cada ciclo; si va siguiendo una ruta, cambia
+        la velocidad de crucero en vivo (en la PC o, en la STM32, con el parámetro nav_v)."""
+        self.speed_lbl.setText(f"{pct} %")
+        v = max(0.05, min(1.0, pct / 100.0))
+        if self.follower is not None:
+            self.follower.p.v_cruise = v
+        if self.follow_onboard and not self._speed_tx_pending:
+            # al arrastrar llegan muchos cambios: manda el último cada ~120 ms
+            self._speed_tx_pending = True
+            QTimer.singleShot(120, self._flush_speed)
+
+    def _flush_speed(self) -> None:
+        self._speed_tx_pending = False
+        if self.follow_onboard:
+            self.send(P.cmd_param("nav_v", max(0.05, min(1.0, self.speed.value() / 100.0))))
+
+    def nudge_speed(self, step: int) -> None:
+        self.speed.setValue(max(self.speed.minimum(), min(self.speed.maximum(), self.speed.value() + step)))
+        self.play_pill.setToolTip(f"Velocidad {self.speed.value()} %")
+
+    def _sync_speed_slider(self, v: float) -> None:
+        """Al arrancar un seguimiento, el slider muestra la velocidad con la que arranca."""
+        self.speed.blockSignals(True)
+        self.speed.setValue(int(round(max(0.05, min(1.0, v)) * 100)))
+        self.speed.blockSignals(False)
+        self.speed_lbl.setText(f"{self.speed.value()} %")
+
     def _manual_input(self) -> tuple[float, float, set[str]]:
         keys = self.dpad.pressed() | self.keyfilter.keys
         s = self.speed.value() / 100.0
@@ -1171,6 +1208,7 @@ class MainWindow(QMainWindow):
         self._us_hist = []
         self.follower = N.PathFollower(wp, self.geom.v_max, self.geom.w_max, self._nav_params(v))
         self.follow_avoid = self.routines_tab.avoid.isChecked() if avoid is None else avoid
+        self._sync_speed_slider(v)
         self.follow_origin = self.robot_tab.pose()
         self.follow_name = name
         self.play_pill.setObjectName("playPill")
@@ -1307,7 +1345,9 @@ class MainWindow(QMainWindow):
                            ("nav_avoid", 1 if avoid else 0),
                            ("r_safe", 1 if self.routines_tab.safe.isChecked() else 0)):
             lines.append(P.cmd_param(name_, val))
+        lines.append(P.cmd_param("nav_v", v))   # la velocidad en vivo arranca en la de la ruta
         lines.append(P.cmd_path_run(v))
+        self._sync_speed_slider(v)
         self.mode = P.MODE_MANUAL
         self._show_mode_page(self.mode)
         self.send_paced(lines)

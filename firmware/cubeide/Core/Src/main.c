@@ -718,6 +718,10 @@ static uint8_t nav_step(float *v, float *w)
         nav_on = 1;
     }
     if (!nav_on) return 0;
+    {   /* velocidad en vivo: la GUI manda nav_v al mover el slider de Velocidad (0..1 de v_max) */
+        const float vl = CtrlLink_Param("nav_v", 0.f);
+        if (vl >= 0.05f && vl <= 1.f) nav.p.v_cruise = vl;
+    }
     /* sin IMU el rumbo sale de los encoders con la vía EFECTIVA (las ruedas patinan al girar) */
     Odom_Update(&odom, enc_l, enc_r, yaw_deg, mm_per_tick(0) / 1000.f, mm_per_tick(1) / 1000.f,
                 CtrlLink_Param("odo_track", 347.f) / 1000.f);
