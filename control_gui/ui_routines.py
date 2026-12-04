@@ -4,11 +4,13 @@ from __future__ import annotations
 import math
 import os
 import shutil
+import time
 
 import pyqtgraph as pg
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QDoubleSpinBox, QFileDialog,
+from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
+                               QDoubleSpinBox, QFileDialog, QPlainTextEdit,
                                QGridLayout, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
                                QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QProgressBar,
                                QSpinBox, QSplitter, QTableWidget, QTableWidgetItem, QVBoxLayout,
@@ -73,7 +75,9 @@ class RoutinesTab(QWidget):
         g.addWidget(button("Importar", "ghost", "Copia un .json de rutina a la carpeta", slot=self.import_file,
                            ico="download"), 1, 0)
         g.addWidget(button("Eliminar", "ghost", slot=self.delete, ico="trash", ico_color="#f87171"), 1, 1)
-        g.addWidget(button("Abrir carpeta", "ghost", slot=self.open_folder, ico="folder"), 2, 0, 1, 2)
+        g.addWidget(button("Ruta desde mapa…", "ghost", "Crea una ruta con coordenadas de Google Maps o tramos "
+                           "medidos con cinta, para «Seguir ruta + evasión»", slot=self.from_map, ico="map"), 2, 0, 1, 2)
+        g.addWidget(button("Abrir carpeta", "ghost", slot=self.open_folder, ico="folder"), 3, 0, 1, 2)
         ll.addLayout(g)
         self.folder_lbl = faint("")
         ll.addWidget(self.folder_lbl)
@@ -388,6 +392,16 @@ class RoutinesTab(QWidget):
         self.ctx.log("sys", f"Rutina guardada: {self.current.file}")
         self.refresh_list(self.current.file)
 
+    def from_map(self) -> None:
+        dlg = MapRouteDialog(self, self.ctx.geom)
+        if dlg.exec() and dlg.route is not None:
+            r = dlg.route
+            r.name = dlg.name.text().strip() or "Pista"
+            r.created = time.strftime("%Y-%m-%d %H:%M:%S")
+            self.add_recorded(r)
+            self._how_changed(1)                 # estas rutas se siguen con «Seguir ruta + evasión»
+            self.ctx.log("sys", f"Ruta «{r.name}» creada desde el mapa: {r.notes}")
+
     def add_recorded(self, r: R.Routine) -> None:
         R.save(r, storage.routines_dir())
         self.dirty = False
@@ -533,8 +547,9 @@ class RoutinesTab(QWidget):
         segs = self.segments()
         pts: list[tuple[float, float]] = []
         meas = N.path_from_pose_log(self.current.path) if self.current.path else []
-        if len(meas) >= 2 and math.hypot(meas[-1][0] - meas[0][0], meas[-1][1] - meas[0][1]) > 0.05 \
-                and not self.dirty:
+        # se usa la ruta medida si recorre algo (una vuelta cerrada termina donde empezó)
+        plen = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(meas, meas[1:]))
+        if len(meas) >= 2 and plen > 0.05 and not self.dirty:
             pts = meas
             if self.mirror.isChecked():
                 pts = [(x, -y) for x, y in pts]
@@ -615,3 +630,101 @@ class RoutinesTab(QWidget):
         self.rec_btn.setIcon(icon("stop" if on else "rec", T.BG_BASE if on else T.ERR))
         self.rec_btn.setChecked(on)
 
+
+
+class MapRouteDialog(QDialog):
+    """«Ruta desde mapa»: coordenadas de Google Maps o tramos medidos → rutina para seguir."""
+
+    EXAMPLE_COORDS = ("# EJEMPLO: borra y pega los tuyos. Salida (X) primero, luego cada punto en orden.\n"
+                      "# Google Maps (vista satélite): clic derecho en el punto → clic en los números\n"
+                      "25.650930, -100.288960\n25.650790, -100.289160\n25.651050, -100.289170\n")
+    EXAMPLE_LEGS = ("# distancia en m, giro en grados después del tramo (+ izquierda, − derecha)\n"
+                    "4.0, 90\n6.5, 90\n4.0, 90\n6.5, 0\n")
+
+    def __init__(self, parent, geom) -> None:
+        super().__init__(parent)
+        self.setWindowTitle("Ruta desde mapa")
+        self.resize(820, 560)
+        self.geom = geom
+        self.route: R.Routine | None = None
+        root = QHBoxLayout(self)
+        left = QVBoxLayout()
+        self.mode = QComboBox()
+        self.mode.addItems(["Coordenadas de Google Maps (lat, lon)", "Tramos medidos (m, giro °)"])
+        self.mode.currentIndexChanged.connect(self._mode_changed)
+        left.addWidget(self.mode)
+        self.text = QPlainTextEdit()
+        self.text.textChanged.connect(self._update)
+        left.addWidget(self.text, 1)
+        g = QGridLayout()
+        self.head_mode = QComboBox()
+        self.head_mode.addItems(["Mirando al primer punto", "Rumbo fijo (° desde el norte)"])
+        self.head_mode.currentIndexChanged.connect(self._update)
+        self.head = QDoubleSpinBox()
+        self.head.setRange(0, 359.9)
+        self.head.setSuffix(" °")
+        self.head.valueChanged.connect(self._update)
+        g.addWidget(QLabel("El robot arranca"), 0, 0)
+        g.addWidget(self.head_mode, 0, 1)
+        g.addWidget(self.head, 0, 2)
+        self.close_loop = QCheckBox("Cerrar la vuelta (regresar a la salida)")
+        self.close_loop.setChecked(True)
+        self.close_loop.toggled.connect(self._update)
+        g.addWidget(self.close_loop, 1, 0, 1, 3)
+        self.name = QLineEdit("Pista")
+        g.addWidget(QLabel("Nombre"), 2, 0)
+        g.addWidget(self.name, 2, 1, 1, 2)
+        left.addLayout(g)
+        self.info = faint("")
+        self.info.setWordWrap(True)
+        left.addWidget(self.info)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("Crear rutina")
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        self.ok_btn = bb.button(QDialogButtonBox.Ok)
+        left.addWidget(bb)
+        root.addLayout(left, 1)
+        self.plot = pg.PlotWidget()
+        style_plot(self.plot.getPlotItem(), "y (m, izquierda)", "x (m, adelante)")
+        self.plot.setAspectLocked(True)
+        root.addWidget(self.plot, 1)
+        self._mode_changed(0)
+
+    def _mode_changed(self, i: int) -> None:
+        coords = i == 0
+        self.text.setPlainText(self.EXAMPLE_COORDS if coords else self.EXAMPLE_LEGS)
+        for w in (self.head_mode, self.head, self.close_loop):
+            w.setEnabled(coords)
+        self._update()
+
+    def _update(self, *_a) -> None:
+        import math as _m
+        from . import maproute as MR
+        self.plot.clear()
+        self.route = None
+        try:
+            vals = MR.parse_lines(self.text.toPlainText())
+            if self.mode.currentIndex() == 0:
+                head = None if self.head_mode.currentIndex() == 0 else self.head.value()
+                self.head.setEnabled(self.head_mode.currentIndex() == 1)
+                mr = MR.from_coordinates(vals, head, self.close_loop.isChecked())
+            else:
+                mr = MR.from_legs(vals)
+        except ValueError as exc:
+            self.info.setText(f"⚠ {exc}")
+            self.ok_btn.setEnabled(False)
+            return
+        xs = [p[0] for p in mr.points]
+        ys = [p[1] for p in mr.points]
+        self.plot.plot(xs, ys, pen=pg.mkPen(T.ACCENT, width=2), symbol="o", symbolSize=7,
+                       symbolBrush=T.ACCENT)
+        self.plot.plot([0], [0], pen=None, symbol="t1", symbolSize=14, symbolBrush="#4ade80")
+        self.plot.plot([0, 0.6], [0, 0], pen=pg.mkPen("#4ade80", width=2))     # hacia dónde mira
+        legs = " · ".join(f"{d:.2f} m" + (f" ↺{t:.0f}°" if t > 1 else (f" ↻{-t:.0f}°" if t < -1 else ""))
+                          for d, t in mr.legs)
+        head = "" if _m.isnan(mr.heading_deg) else f"Rumbo inicial {mr.heading_deg:.0f}° desde el norte. "
+        self.info.setText(f"{head}{len(mr.legs)} tramos, {mr.length():.1f} m en total: {legs}. "
+                          "El triángulo verde es la salida, mirando hacia +x.")
+        self.route = MR.to_routine(self.name.text().strip() or "Pista", mr, self.geom.v_max, self.geom.w_max)
+        self.ok_btn.setEnabled(True)

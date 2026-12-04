@@ -231,6 +231,17 @@ Los dos íconos a la derecha de los botones de reproducción:
 - **‹›  .h**: arreglo de C (`static const BeatrixSegment routine_x[] = {...}`) para dejar la rutina fija dentro del firmware.
 - **Archivo  .json**: copia del archivo, por ejemplo para pasársela a alguien del equipo.
 
+### Ruta desde mapa
+
+En vez de grabar manejando (en pasto o piso con juntas la odometría se ensucia), define la pista a mano: **Rutinas → Ruta desde mapa…**
+
+- **Coordenadas de Google Maps**: en vista **satélite**, clic derecho sobre cada punto → clic en los números (se copian como `25.650930, -100.288960`). Pega uno por línea: primero la salida (X) y luego cada punto en orden. *El robot arranca* «mirando al primer punto» (colócalo así en la pista) o con un rumbo fijo. *Cerrar la vuelta* agrega el regreso a la salida.
+- **Tramos medidos**: `distancia_m, giro_grados` por línea (avanza y luego gira; + izquierda). Útil si mides la pista con cinta.
+- La vista previa muestra la ruta en el marco del robot y la lista de tramos con distancias y giros: compáralos con la pista real antes de correrla.
+- La rutina se crea con la ruta para **Seguir ruta + evasión** (la STM32 la sigue en lazo cerrado y rodea obstáculos). Las rutas de más de 200 puntos se reducen al subirlas.
+
+Precisión: Google Maps ubica puntos con ~1 m de error, y el robot se ubica con encoders + giroscopio (+ brújula calibrada), así que el error crece con la distancia recorrida. Calibra `wheel_mm` en esa superficie (5 m con cinta) y la brújula ahí mismo antes de correr.
+
 ## 7. Pestaña Planta (identificación)
 
 Cuatro pruebas: **Escalón** y **PRBS** para identificar la planta PWM → velocidad, y **Fishhook** y **Doble carril** para revisar cómo gira el robot.

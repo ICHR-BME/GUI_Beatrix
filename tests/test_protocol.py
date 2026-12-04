@@ -401,3 +401,30 @@ def test_ident_demo_roundtrip_and_csv(tmp_path):
     bad = P.parse_event("IDX,prueba muy larga para la RAM")
     assert bad == ("ident", "IDX", ["prueba muy larga para la RAM"])
     assert I.IdentConfig(type=I.STEP, hold_ms=60000).check() is not None   # no cabe en RAM
+
+
+def test_map_route_from_coordinates_and_legs():
+    import math
+    from control_gui import maproute as MR
+    from control_gui import nav as N
+    lat0, lon0 = 25.6509239, -100.2889544
+    k = math.pi / 180 * MR.EARTH_R
+    north10 = (lat0 + 10 / k, lon0)
+    east5 = (lat0 + 10 / k, lon0 + 5 / (k * math.cos(math.radians(lat0))))
+    mr = MR.from_coordinates([(lat0, lon0), north10, east5], heading_deg=0.0)   # mirando al norte
+    assert abs(mr.points[1][0] - 10) < 0.01 and abs(mr.points[1][1]) < 0.01      # 10 m adelante
+    assert abs(mr.points[2][0] - 10) < 0.01 and abs(mr.points[2][1] + 5) < 0.01  # este = derecha
+    assert abs(mr.legs[1][1] + 90) < 0.5                                          # gira 90° a la derecha
+    mr2 = MR.from_coordinates([(lat0, lon0), east5], heading_deg=None, close_loop=True)
+    assert abs(mr2.points[1][1]) < 1e-6 and abs(mr2.legs[1][1]) > 179            # mirando al punto, regresa
+    sq = MR.from_legs([(4, 90), (4, 90), (4, 90), (4, 0)])
+    assert abs(sq.points[-1][0]) < 1e-9 and abs(sq.points[-1][1]) < 1e-9 and abs(sq.length() - 16) < 1e-9
+    r = MR.to_routine("pista", sq, 0.7, 3.8)
+    pts = N.path_from_pose_log(r.path)
+    assert abs(pts[10][0] - 1.0) < 1e-6 and len(r.path) == 161                  # cada 10 cm
+    assert any(abs(s.w) > 0 for s in r.segments) and "16.0 m" in r.notes
+    import pytest
+    with pytest.raises(ValueError):
+        MR.from_coordinates([(250.0, 3.0), (1.0, 2.0)])
+    with pytest.raises(ValueError):
+        MR.parse_lines("hola")
