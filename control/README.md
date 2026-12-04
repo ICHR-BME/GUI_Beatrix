@@ -57,6 +57,10 @@ What the lateral model changed in the controller:
 
 Tuned with SIMC on the identified per-wheel models (slide 02.1): left Kp 0.5806, Ki 1.7822; right Kp 0.5309, Ki 1.6930, in % of PWM per mm/s, the same units as the MATLAB model. `main.c` multiplies them by 9.99 (`PI_PCT_TO_COUNTS`) because the timer counts 0–999. The GUI converts older saved values, which were in counts, on its own.
 
+Check on the identified models (`control/python/bode_wheel_pi.py`, PI at 20 Hz): crossover 12–14 rad/s, phase margin 81–84°. Simulated 200 mm/s step: no overshoot, tr ≈ 0.25 s, ts (2 %) ≈ 0.8 s. Not yet measured on the robot: `drive_pi` is 0 in normal driving.
+
+![](figures/bode_wheel_pi.png)
+
 ## How to change a gain
 
 All gains are parameters: GUI → *Parámetros* → change the value → *Enviar*. Nothing needs to be re-flashed. The defaults are in `control_gui/storage.py` (`DEFAULT_PARAMS`) and, as a fallback, in each `CtrlLink_Param("name", default)` call in `main.c`.
