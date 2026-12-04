@@ -501,6 +501,26 @@ class RoutinesTab(QWidget):
             self.pred_hint.setText("")
             self.ctx.robot_tab.set_overlay(None, None)
             return
+        if is_map_route(self.current):
+            # la ruta del mapa es la que se sigue; los segmentos son solo una aproximación por
+            # tiempo, calculada con el v_max/ω_max de cuando se creó, y confunden en la vista
+            pts = N.path_from_pose_log(self.current.path)
+            if self.mirror.isChecked():
+                pts = [(x, -y) for x, y in pts]
+            if self.reverse.isChecked():
+                ex, ey = pts[-1]
+                pts = [(-(x - ex), -(y - ey)) for x, y in reversed(pts)]
+            xs, ys = [p[0] for p in pts], [p[1] for p in pts]
+            self.c_pred.setData([], [])
+            self.c_meas.setData(xs, ys)
+            self.c_start.setData([xs[0]], [ys[0]])
+            self.c_end.setData([xs[-1]], [ys[-1]])
+            length = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(pts, pts[1:]))
+            self.pred_hint.setText(f"Ruta del mapa ({length:.1f} m): es la que sigue «Seguir ruta + evasión». "
+                                   "Por tiempo no sirve para estas rutas.")
+            self.ctx.robot_tab.set_overlay(xs if self.show_on_map.isChecked() else None,
+                                           ys if self.show_on_map.isChecked() else None)
+            return
         segs2, clipped = R.apply_options(segs, self.options())
         g = self.ctx.geom
         xs, ys = R.predict_path(segs2, g.v_max, g.w_max)
