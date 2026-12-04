@@ -1261,7 +1261,7 @@ class MainWindow(QMainWindow):
         for name_, val in (("d_stop", self.param("d_stop", 25)), ("d_slow", self.param("d_slow", 50)),
                            ("mm_tick", g.meters_per_tick * 1000), ("track_mm", g.track * 1000),
                            ("v_max", g.v_max), ("w_max", g.w_max),
-                           ("nav_ld", self.param("nav_ld", 0.7)),
+                           ("nav_ld", self.param("nav_ld", 0.7)), ("odo_track", g.track_odo * 1000),
                            ("nav_avoid", 1 if self.routines_tab.avoid.isChecked() else 0),
                            ("r_safe", 1 if self.routines_tab.safe.isChecked() else 0)):
             lines.append(P.cmd_param(name_, val))
@@ -1469,6 +1469,8 @@ class MainWindow(QMainWindow):
                 self.send_paced([f"K,{n},{v:g}\n" for n, v, _ in self.params_tab.params()
                                  if n.startswith(("mag_", "hh_"))
                                  or n in ("cpr_l", "cpr_r", "wheel_mm", "track_mm", "w_dz", "us_side_min")])
+            if not self.is_demo():
+                self.send_paced([f"K,odo_track,{self.geom.track_odo * 1000:.1f}\n"])
             if self.params_tab.log_chk.isChecked():
                 base = self.logger.start()
                 self.log("sys", f"Guardando sesión en {base}_*.csv")

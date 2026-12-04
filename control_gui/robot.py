@@ -37,6 +37,9 @@ DEFAULT_SENSORS = [
 class RobotGeometry:
     wheel_diameter: float = 0.102       # m (medido; el STEP dice 104.1 mm)
     track: float = 0.1971               # m, vía del eje motriz
+    # vía efectiva para el rumbo por encoders (sin IMU): las ruedas patinan al girar y los
+    # encoders cuentan más giro del que hubo. Fishhook: 2.16 vs 3.8 °/s por % → 0.197·3.8/2.16
+    track_odo: float = 0.347
     wheelbase: float = 0.2021           # m
     ticks_per_rev: float = 1975.5       # cuentas por vuelta de RUEDA: 493.9 por flanco de A medido, x4 en modo encoder
     # Nominales sin carga con 140 RPM: v = 140/60 · π · 0.1041 ≈ 0.76 m/s y
@@ -132,7 +135,8 @@ class Odometry:
             th_new = math.radians(yaw_deg - self._yaw0)
             dth = math.atan2(math.sin(th_new - self.th), math.cos(th_new - self.th))
         else:
-            dth = (dr - dl) / self.geom.track
+            tr = self.geom.track_odo if self.geom.track_odo > 0 else self.geom.track
+            dth = (dr - dl) / tr
         mid = self.th + dth / 2
         self.x += ds * math.cos(mid)
         self.y += ds * math.sin(mid)

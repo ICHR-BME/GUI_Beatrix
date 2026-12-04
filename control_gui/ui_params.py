@@ -1,9 +1,11 @@
 """Pestaña Parámetros: geometría del robot, parámetros del firmware (K,...) y datos."""
 from __future__ import annotations
 
+import math
+
 from PySide6.QtCore import Qt, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QCheckBox, QDoubleSpinBox, QFileDialog, QGridLayout, QHBoxLayout,
+from PySide6.QtWidgets import (QCheckBox, QDoubleSpinBox, QFileDialog, QGridLayout, QHBoxLayout, QInputDialog,
                                QHeaderView, QLabel, QLineEdit, QMessageBox, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
@@ -78,10 +80,14 @@ class ParamsTab(QWidget):
         gg.setVerticalSpacing(8)
         self.g_wd = spin(10, 500, g.wheel_diameter * 1000, 1, 0.5, " mm")
         self.g_tr = spin(10, 1000, g.track * 1000, 1, 0.5, " mm")
+        self.g_to = spin(10, 2000, g.track_odo * 1000, 1, 1, " mm")
+        self.g_to.setToolTip("Para el rumbo con encoders cuando no hay IMU. Las ruedas patinan al girar, "
+                             "así que es mayor que la vía real. Usa «Calibrar giro…».")
         self.g_tk = spin(1, 1e6, g.ticks_per_rev, 1, 1, "")
         self.g_vm = spin(0.01, 5, g.v_max, 3, 0.05, " m/s")
         self.g_wm = spin(0.1, 30, g.w_max, 2, 0.1, " rad/s")
         rows = [("Diámetro de rueda", self.g_wd), ("Vía (entre ruedas motrices)", self.g_tr),
+                ("Vía efectiva (rumbo sin IMU)", self.g_to),
                 ("Cuentas por vuelta de rueda", self.g_tk), ("v máx. (v = 1)", self.g_vm),
                 ("ω máx. (w = 1)", self.g_wm)]
         for i, (lbl, w) in enumerate(rows):
@@ -89,6 +95,8 @@ class ParamsTab(QWidget):
             gg.addWidget(w, i, 1)
             w.valueChanged.connect(self._geom_changed)
         gl.addLayout(gg)
+        gl.addWidget(button("Calibrar giro…", "ghost", "Mide la vía efectiva girando el robot vueltas completas",
+                            slot=self._cal_turn, ico="crosshair"))
         gl.addWidget(muted("Diámetro y vía salen del STEP. Cuentas por vuelta = PPR del encoder × 4 × "
                            "reducción (JGA25-371 de 140 RPM: 11 PPR; confirma la reducción). v_max y ω_max (por defecto, los nominales "
                            "de 140 RPM sin carga) solo "
@@ -193,10 +201,54 @@ class ParamsTab(QWidget):
         g = RobotGeometry.from_dict(self.ctx.geom.to_dict())
         g.wheel_diameter = self.g_wd.value() / 1000
         g.track = self.g_tr.value() / 1000
+        g.track_odo = self.g_to.value() / 1000
         g.ticks_per_rev = self.g_tk.value()
         g.v_max = self.g_vm.value()
         g.w_max = self.g_wm.value()
         return g
+
+    def _cal_turn(self) -> None:
+        """Vía efectiva = (avance der. − avance izq.) / (2π · vueltas). Sin IMU el rumbo sale de
+        aquí, y es lo que hace que el carro se vaya separando de la ruta poco a poco."""
+        odo = self.ctx.robot_tab.odo
+        if not self.ctx.is_connected() or odo._l is None:
+            QMessageBox.information(self, "Calibrar giro", "Conéctate primero: hace falta la telemetría con los encoders.")
+            return
+        n, ok = QInputDialog.getInt(self, "Calibrar giro",
+                                    "1. Pon una marca en el piso hacia donde apunta el frente del robot.\n"
+                                    "2. Elige cuántas vueltas completas le vas a dar (más = más exacto).\n"
+                                    "3. Pulsa OK, gíralo en su lugar con A o D en modo Manual, sobre el mismo piso de la\n"
+                                    "   pista, hasta que vuelva a apuntar exacto a la marca, y luego pulsa «Terminar».\n\n"
+                                    "Vueltas:", 3, 1, 20)
+        if not ok:
+            return
+        l0, r0 = odo._l, odo._r
+        box = QMessageBox(QMessageBox.Information, "Calibrar giro",
+                          f"Gíralo {n} vuelta(s) completas y deténlo apuntando a la marca.", parent=self)
+        box.addButton("Terminar", QMessageBox.AcceptRole)
+        box.addButton(QMessageBox.Cancel)
+        box.setModal(False)
+        box.setWindowModality(Qt.NonModal)
+
+        def done(btn):
+            if box.buttonRole(btn) != QMessageBox.AcceptRole:
+                return
+            k = self.ctx.geom.meters_per_tick
+            diff = abs((odo._r - r0) - (odo._l - l0)) * k
+            if diff < 0.05:
+                QMessageBox.warning(self, "Calibrar giro", "Los encoders casi no cambiaron: ¿llegó la telemetría?")
+                return
+            track = diff / (2 * math.pi * n)
+            old = self.g_to.value()
+            self.g_to.setValue(track * 1000)
+            QMessageBox.information(self, "Calibrar giro",
+                                    f"Vía efectiva: {track * 1000:.0f} mm (antes {old:.0f} mm; la vía real es "
+                                    f"{self.g_tr.value():.0f} mm). Se manda a la STM32 al conectar y al correr "
+                                    "rutas en la STM32.")
+            if self.ctx.is_connected():
+                self.ctx.send_cmd(f"K,odo_track,{track * 1000:.1f}\n")
+        box.buttonClicked.connect(done)
+        box.show()
 
     def _geom_changed(self, *_) -> None:
         self.ctx.set_geometry(self.geometry())

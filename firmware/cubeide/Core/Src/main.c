@@ -772,8 +772,9 @@ static uint8_t nav_step(float *v, float *w)
         nav_on = 1;
     }
     if (!nav_on) return 0;
+    /* sin IMU el rumbo sale de los encoders con la vía EFECTIVA (las ruedas patinan al girar) */
     Odom_Update(&odom, enc_l, enc_r, yaw_deg, mm_per_tick(0) / 1000.f, mm_per_tick(1) / 1000.f,
-                CtrlLink_Param("track_mm", 197.1f) / 1000.f);
+                CtrlLink_Param("odo_track", 347.f) / 1000.f);
     static NavState_t last = NAV_FOLLOW;
     static uint16_t last_idx = 0xFFFF, k = 0;
     float d[4];

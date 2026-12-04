@@ -460,9 +460,11 @@ class DemoPlant:
         # robot
         v, w = self._drive_cmd(dt)
         g = self.geom
-        vl = (v * g.v_max - w * g.w_max * g.track / 2)
-        vr = (v * g.v_max + w * g.w_max * g.track / 2)
-        ds, dth = (vl + vr) / 2 * dt, (vr - vl) / g.track * dt
+        # las ruedas patinan al girar: giran como si la vía fuera track_odo (lo que miden los encoders)
+        tr = g.track_odo if g.track_odo > 0 else g.track
+        vl = (v * g.v_max - w * g.w_max * tr / 2)
+        vr = (v * g.v_max + w * g.w_max * tr / 2)
+        ds, dth = (vl + vr) / 2 * dt, (vr - vl) / tr * dt
         nx = self.px + ds * math.cos(self.pth + dth / 2)
         ny = self.py + ds * math.sin(self.pth + dth / 2)
         c_new = self._clearance(nx, ny, self.pth + dth)

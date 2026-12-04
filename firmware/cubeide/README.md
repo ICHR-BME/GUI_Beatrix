@@ -59,6 +59,7 @@ Después de un error, manda `S` (o cambia de modo) para seguir.
 | `wheel_mm`, `track_mm` | 102, 197.1 | Diámetro de rueda y distancia entre ruedas |
 | `hh_on`, `hh_kp`, `hh_ki`, `hh_wg` | 1, 2.0, 1.0, 3.8 | Ir recto: PI de rumbo con el yaw del IMU cuando se avanza sin girar (Manual, Automático, rutinas). `hh_wg` = rad/s de giro real por unidad de w (de la prueba fishhook) |
 | `w_dz` | 0.25 | Giro mínimo: todo giro pedido (\|w\| > 0.02) arranca en este valor y crece hasta 1, porque con menos diferencia las ruedas traseras no dejan girar. Aplica en Manual, rutinas, Evasión y Seguir ruta. 0 = apagado |
+| `odo_track` | 347 | Vía efectiva (mm) para el rumbo por encoders cuando no hay IMU (las ruedas patinan al girar). La GUI la manda al conectar; se mide con «Calibrar giro…» |
 | `mag_k` | 0.05 | Qué tan rápido corrige la brújula el yaw (1/s; 0 = solo giroscopio) |
 | `mag_ox` … `mag_dir` | 0 | Calibración de la brújula; los llena «Calibrar brújula» |
 

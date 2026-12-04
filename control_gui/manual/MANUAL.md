@@ -244,6 +244,8 @@ En vez de grabar manejando (en pasto o piso con juntas la odometría se ensucia)
 
 **Copiar y editar ruta…** (bajo la lista de rutinas): hace una copia de la rutina seleccionada y la abre en este mismo diálogo para cambiarla; la original no se toca. Las rutas hechas desde el mapa vuelven con lo que escribiste (coordenadas o tramos). Las rutas viejas, las grabadas manejando y las de solo segmentos se convierten en **coordenadas de Google Maps**: te pide la salida (lat, lon copiada de Maps; la recuerda para la próxima) y, si la rutina no trae el rumbo inicial en sus notas, hacia dónde mira el robot. Cambia o agrega puntos con lo que copies de Maps y mira la vista previa.
 
+**Si se va separando de la ruta poco a poco**: el robot no sabe dónde está, lo calcula sumando lo que miden los encoders (y el giroscopio si hay IMU), así que cualquier error de rumbo crece con la distancia. Sin IMU, el rumbo sale de la diferencia entre ruedas, y como las ruedas patinan al girar, los encoders cuentan más giro del que hubo. Por eso existe la **vía efectiva** (Parámetros → Robot, por defecto 347 mm, sacada del fishhook): mídela con **Calibrar giro…** en el piso de la pista. Lo que más ayuda es que la IMU funcione (el giroscopio no patina) y la brújula calibrada (rumbo absoluto, el error ya no crece).
+
 Precisión: Google Maps ubica puntos con ~1 m de error, y el robot se ubica con encoders + giroscopio (+ brújula calibrada), así que el error crece con la distancia recorrida. Calibra `wheel_mm` en esa superficie (5 m con cinta) y la brújula ahí mismo antes de correr.
 
 ## 7. Pestaña Planta (identificación)

@@ -184,13 +184,24 @@ def test_pins_default_and_errors():
 
 
 def test_odometry_straight_and_turn():
-    g = RobotGeometry(wheel_diameter=0.1, track=0.2, ticks_per_rev=1000)
+    g = RobotGeometry(wheel_diameter=0.1, track=0.2, track_odo=0.2, ticks_per_rev=1000)
     o = Odometry(g)
     o.update(0, 0, float("nan"), 0)
     n = 1000 / (math.pi * 0.1)          # cuentas para 1 m
     o.update(n, n, float("nan"), 1)
     assert abs(o.x - 1) < 1e-6 and abs(o.y) < 1e-9
     o.update(n - n * 0.1 * math.pi / 2, n + n * 0.1 * math.pi / 2, float("nan"), 2)   # giro 90° en sitio
+    assert abs(math.degrees(o.th) - 90) < 1e-6
+
+
+def test_odometry_effective_track():
+    # sin IMU: con la vía efectiva, un giro que patina cuenta lo que de verdad giró
+    g = RobotGeometry(wheel_diameter=0.1, track=0.2, track_odo=0.35, ticks_per_rev=1000)
+    o = Odometry(g)
+    o.update(0, 0, float("nan"), 0)
+    k = 1000 / (math.pi * 0.1)
+    arc = 0.35 * math.pi / 4                          # 90° con la vía efectiva
+    o.update(-arc * k, arc * k, float("nan"), 1)
     assert abs(math.degrees(o.th) - 90) < 1e-6
 
 
