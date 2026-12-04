@@ -40,6 +40,7 @@ typedef struct {
     float max_avoid_s;    /* s esquivando sin avanzar -> bloqueado               */
     float shift_cap;      /* m máximos al separarse de la ruta                   */
     uint8_t reuse_side;   /* se topa con lo mismo al volver: mismo lado          */
+    float side_min;       /* cm: laterales más cerca que esto = el propio robot  */
 } NavParams_t;
 
 typedef struct {

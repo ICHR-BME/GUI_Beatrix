@@ -31,6 +31,7 @@ void Nav_DefaultParams(NavParams_t *p)
     p->max_avoid_s = 15.f;
     p->shift_cap = 0.8f;
     p->reuse_side = 1;
+    p->side_min = 15.f;
 }
 
 void Nav_Init(Nav_t *nav, const float (*wp)[2], uint16_t n, float v_max, float w_max,
@@ -179,6 +180,8 @@ NavState_t Nav_Step(Nav_t *nav, float x, float y, float th, const float dist_cm[
     const NavParams_t *p = &nav->p;
     float fl = dist_or_far(dist_cm[0]), fr = dist_or_far(dist_cm[1]);
     float l = dist_or_far(dist_cm[2]), r = dist_or_far(dist_cm[3]);
+    if (l < p->side_min) l = 400.f;        /* el propio robot (rueda, chasis), no un obstáculo */
+    if (r < p->side_min) r = 400.f;
     float front = fminf(fl, fr);
     float gx = nav->wp[nav->n - 1][0], gy = nav->wp[nav->n - 1][1];
 

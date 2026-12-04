@@ -79,6 +79,7 @@ class NavParams:
     max_avoid_s: float = 15.0  # s seguidos esquivando sin volver a la ruta -> bloqueado
     reuse_side: bool = True    # si se topa otra vez con lo mismo al volver, rodea por el mismo lado
     shift_cap: float = 0.8     # m máximos que avanza al separarse de la ruta
+    side_min: float = 15.0     # cm: lecturas laterales más cerca que esto son el propio robot (se ignoran)
 
 
 class PathFollower:
@@ -185,8 +186,14 @@ class PathFollower:
         if self.state in (DONE, BLOCKED):
             return 0.0, 0.0
         fl, fr, l, r = [d if (d is not None and math.isfinite(d)) else 400.0 for d in dist_cm]
-        front = min(fl, fr)
         p = self.p
+        # un lateral que lee menos que side_min casi siempre ve una rueda o el chasis: sin ese
+        # filtro la regla «costado pegado: derecho» deja al robot sin poder girar nunca
+        if l < p.side_min:
+            l = 400.0
+        if r < p.side_min:
+            r = 400.0
+        front = min(fl, fr)
 
         if self.state == FOLLOW:
             self.idx = self._nearest_ahead(x, y)

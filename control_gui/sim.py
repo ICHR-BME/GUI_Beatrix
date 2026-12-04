@@ -197,7 +197,8 @@ class DemoPlant:
                     self.nav_origin = (self.px, self.py, self.pth)
                     self.nav = PathFollower(self.path, self.geom.v_max, self.geom.w_max,
                                             NavParams(v_cruise=v, d_stop=self.params["d_stop"],
-                                                      d_slow=self.params["d_slow"]))
+                                                      d_slow=self.params["d_slow"],
+                                                      side_min=self.params.get("us_side_min", 15.0)))
                     self._nav_last = None
                     return f"OK ruta {len(self.path)} puntos v={v:g}"
                 if sub == "X":

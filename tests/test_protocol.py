@@ -428,3 +428,26 @@ def test_map_route_from_coordinates_and_legs():
         MR.from_coordinates([(250.0, 3.0), (1.0, 2.0)])
     with pytest.raises(ValueError):
         MR.parse_lines("hola")
+
+
+def test_follower_turns_with_phantom_side_reading():
+    """Un lateral que ve al propio robot (7 cm) no debe impedir los giros de la ruta."""
+    import math
+    from control_gui import nav as N
+    route = N.resample([(0.0, 0.0), (3.0, 0.0), (3.0, -3.0)], 0.05)
+
+    def run(side_min):
+        f = N.PathFollower(route, 0.7, 3.8, N.NavParams(v_cruise=0.5, side_min=side_min))
+        x = y = th = 0.0
+        for _ in range(3000):
+            v, w = f.step(x, y, th, [math.inf, math.inf, math.inf, 7.0], 0.02)
+            if f.state in (N.DONE, N.BLOCKED):
+                break
+            x += v * 0.7 * math.cos(th) * 0.02
+            y += v * 0.7 * math.sin(th) * 0.02
+            th += w * 3.8 * 0.02
+        return x, y
+    x, y = run(15.0)
+    assert abs(x - 3.0) < 0.3 and y < -2.5          # dobló a la derecha y llegó
+    x0, y0 = run(0.0)                               # sin el filtro (comportamiento anterior)
+    assert y0 > -0.5                                # se seguía derecho

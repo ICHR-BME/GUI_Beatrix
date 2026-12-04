@@ -1102,7 +1102,8 @@ class MainWindow(QMainWindow):
 
     # ================================================================ seguir ruta + evasión
     def _nav_params(self, v: float) -> N.NavParams:
-        return N.NavParams(v_cruise=v, d_stop=self.param("d_stop", 25), d_slow=self.param("d_slow", 50))
+        return N.NavParams(v_cruise=v, d_stop=self.param("d_stop", 25), d_slow=self.param("d_slow", 50),
+                           side_min=self.param("us_side_min", 15))
 
     def _follow_state_text(self) -> str:
         if self.follower is not None:

@@ -724,6 +724,9 @@ static void avoid_step(float *v, float *w)
     const float d_slow = CtrlLink_Param("d_slow", 50.f);
     const float vmax   = CtrlLink_Param("v_evasion", 0.5f);
     float fl = dist_cm[US_FL], fr = dist_cm[US_FR], l = dist_cm[US_L], r = dist_cm[US_R];
+    const float side_min = CtrlLink_Param("us_side_min", 15.f);   /* más cerca = el propio robot */
+    if (!isnan(l) && l < side_min) l = NAN;
+    if (!isnan(r) && r < side_min) r = NAN;
     float front = fminf(isnan(fl) ? 400.f : fl, isnan(fr) ? 400.f : fr);
     if (turn_ms > 0) { turn_ms -= (int32_t)TS_MS; *v = 0.f; *w = 0.8f * dir; return; }
     if (front < d_stop) {
@@ -748,6 +751,7 @@ static uint8_t nav_step(float *v, float *w)
         p.v_cruise = vc;
         p.d_stop = CtrlLink_Param("d_stop", 25.f);
         p.d_slow = CtrlLink_Param("d_slow", 50.f);
+        p.side_min = CtrlLink_Param("us_side_min", 15.f);
         Nav_Init(&nav, wp, n, CtrlLink_Param("v_max", 0.75f), CtrlLink_Param("w_max", 7.6f), &p);
         Odom_Reset(&odom);
         nav_on = 1;
