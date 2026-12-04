@@ -46,8 +46,8 @@ Después de un error, manda `S` (o cambia de modo) para seguir.
 
 | Nombre | Por defecto | Qué hace |
 |---|---|---|
-| `kp_l`, `ki_l` | 0.2659, 1.4436 | PI de la rueda izquierda (PWM por mm/s) |
-| `kp_r`, `ki_r` | 0.3267, 1.4402 | PI de la rueda derecha |
+| `kp_l`, `ki_l` | 0.5806, 1.7822 | PI de la rueda izquierda, en % de PWM por mm/s (SIMC sobre la planta identificada; el firmware los pasa a cuentas ×9.99) |
+| `kp_r`, `ki_r` | 0.5309, 1.6930 | PI de la rueda derecha, mismas unidades |
 | `auto_max_s` | 8 | Automático se detiene tras estos segundos (0 = nunca) |
 | `drive_pi` | 0 | 1 = manual/rutinas/evasión por velocidad con el PI |
 | `vmax_mm` | 600 | Con `drive_pi = 1`: velocidad de rueda para `v = 1` |

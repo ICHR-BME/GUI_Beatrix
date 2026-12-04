@@ -94,9 +94,12 @@ static volatile uint8_t tick_flag = 0;
 static int32_t enc_l = 0, enc_r = 0;
 static float   speed_l = 0.f, speed_r = 0.f;      /* mm/s */
 
-/* PI de velocidad de cada rueda (control.c [1]); se cambian con K,kp_l / ki_l / kp_r / ki_r */
-static PI_t    pi_l = {0.2659f, 1.4436f, 0.f, PWM_MAX};
-static PI_t    pi_r = {0.3267f, 1.4402f, 0.f, PWM_MAX};
+/* PI de velocidad de cada rueda (control.c [1]); se cambian con K,kp_l / ki_l / kp_r / ki_r.
+ * Las ganancias se dan en % de PWM por mm/s (como el modelo identificado en MATLAB, SIMC) y
+ * aquí se pasan a cuentas del timer (999 = 100 %). */
+#define PI_PCT_TO_COUNTS  (PWM_MAX / 100.f)
+static PI_t    pi_l = {0.5806f * PI_PCT_TO_COUNTS, 1.7822f * PI_PCT_TO_COUNTS, 0.f, PWM_MAX};
+static PI_t    pi_r = {0.5309f * PI_PCT_TO_COUNTS, 1.6930f * PI_PCT_TO_COUNTS, 0.f, PWM_MAX};
 static float   pwm_l = 0.f, pwm_r = 0.f;          /* −999…999 */
 static float   tgt_l = 0.f, tgt_r = 0.f;          /* mm/s, lo que persigue el PI */
 static uint8_t use_pi = 0;                        /* 1: este ciclo los motores van por PI */
@@ -934,10 +937,10 @@ static void control_step(uint32_t k)
     /* velocidades y PI a 20 Hz */
     if (k % SPEED_TICKS == 0) {
         update_speeds();
-        pi_l.kp = CtrlLink_Param("kp_l", 0.2659f);
-        pi_l.ki = CtrlLink_Param("ki_l", 1.4436f);
-        pi_r.kp = CtrlLink_Param("kp_r", 0.3267f);
-        pi_r.ki = CtrlLink_Param("ki_r", 1.4402f);
+        pi_l.kp = CtrlLink_Param("kp_l", 0.5806f) * PI_PCT_TO_COUNTS;   /* % PWM → cuentas */
+        pi_l.ki = CtrlLink_Param("ki_l", 1.7822f) * PI_PCT_TO_COUNTS;
+        pi_r.kp = CtrlLink_Param("kp_r", 0.5309f) * PI_PCT_TO_COUNTS;
+        pi_r.ki = CtrlLink_Param("ki_r", 1.6930f) * PI_PCT_TO_COUNTS;
         if (!fault && use_pi && (id_state != 1 || id_closed)) {
             const float dt = (float)(SPEED_TICKS * TS_MS) / 1000.f;
             if (tgt_l == 0.f && tgt_r == 0.f) {

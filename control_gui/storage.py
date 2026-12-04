@@ -18,10 +18,10 @@ from PySide6.QtCore import QSettings, QStandardPaths
 
 DEFAULT_PARAMS = [
     # firmware de Beatrix (Core/Src/main.c): lazo de velocidad de rueda en mm/s
-    ["kp_l", 0.2659, "PI rueda izquierda: Kp (PWM por mm/s)"],
-    ["ki_l", 1.4436, "PI rueda izquierda: Ki"],
-    ["kp_r", 0.3267, "PI rueda derecha: Kp"],
-    ["ki_r", 1.4402, "PI rueda derecha: Ki"],
+    ["kp_l", 0.5806, "PI rueda izquierda: Kp (% de PWM por mm/s; SIMC sobre la planta identificada)"],
+    ["ki_l", 1.7822, "PI rueda izquierda: Ki (% de PWM por mm)"],
+    ["kp_r", 0.5309, "PI rueda derecha: Kp (% de PWM por mm/s; SIMC sobre la planta identificada)"],
+    ["ki_r", 1.6930, "PI rueda derecha: Ki (% de PWM por mm)"],
     ["auto_max_s", 8, "Automático: se detiene solo tras estos segundos (0 = nunca)"],
     ["drive_pi", 0, "Manual/rutinas/evasión por velocidad con el PI (1) o PWM directo (0)"],
     ["vmax_mm", 600, "Con drive_pi = 1: velocidad de rueda para v = 1 (mm/s)"],
@@ -60,9 +60,24 @@ DEFAULT_PARAMS = [
 OLD_PARAMS = {"kp": 1.2, "ki": 2.5, "kd": 0.0, "ts_ms": 10}
 
 
+# Ganancias del PI de rueda antes de pasarlas a % de PWM (estaban en cuentas, 999 = 100 %)
+OLD_PI_COUNTS = {"kp_l": 0.2659, "ki_l": 1.4436, "kp_r": 0.3267, "ki_r": 1.4402}
+
+
+def _migrate_pi(p: list) -> list:
+    """kp/ki de rueda guardados en cuentas → % de PWM. Los defaults viejos pasan a los de SIMC."""
+    if p[0] not in OLD_PI_COUNTS or (len(p) > 2 and "%" in str(p[2])):
+        return p
+    new = next(list(d) for d in DEFAULT_PARAMS if d[0] == p[0])
+    if abs(float(p[1]) - OLD_PI_COUNTS[p[0]]) > 1e-9:
+        new[1] = round(float(p[1]) * 100.0 / 999.0, 4)   # valor propio: mismo efecto, otra unidad
+    return new
+
+
 def migrate_params(saved: list) -> list:
     """Quita los de la plantilla vieja si no se tocaron y agrega los nuevos que falten."""
-    out = [p for p in saved if not (p[0] in OLD_PARAMS and float(p[1]) == OLD_PARAMS[p[0]])]
+    out = [_migrate_pi(list(p)) for p in saved
+           if not (p[0] in OLD_PARAMS and float(p[1]) == OLD_PARAMS[p[0]])]
     names = {p[0] for p in out}
     for p in DEFAULT_PARAMS:
         if p[0] not in names:

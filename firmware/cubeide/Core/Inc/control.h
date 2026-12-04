@@ -36,7 +36,7 @@
 
 /* ---------------------------------------------------------------- [1] wheel speed PI */
 typedef struct {
-    float kp, ki;       /* PWM counts per mm/s, and per mm                                */
+    float kp, ki;       /* PWM counts per mm/s, and per mm (main.c converts from % PWM)   */
     float integral;     /* integral term, already multiplied by ki                        */
     float out_max;      /* actuator limit (PWM counts, 999 = 100 %)                       */
 } PI_t;

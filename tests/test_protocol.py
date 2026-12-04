@@ -489,3 +489,14 @@ def test_route_copy_roundtrip_legs():
         assert abs(d1 - d2) < 0.02 and abs(t1 - t2) < 0.5
     r.source = {"mode": 1, "text": "5, 90\n"}
     assert R.Routine.from_json(json.loads(json.dumps(r.to_json()))).source == r.source
+
+
+def test_pi_gains_migrate_from_counts_to_percent():
+    from control_gui import storage as S
+    old = [["kp_l", 0.2659, "PI rueda izquierda: Kp (PWM por mm/s)"], ["ki_l", 1.4436, "PI rueda izquierda: Ki"],
+           ["kp_r", 0.9990, "PI rueda derecha: Kp"], ["ki_r", 1.4402, "PI rueda derecha: Ki"]]
+    got = {p[0]: p[1] for p in S.migrate_params(old)}
+    assert got["kp_l"] == 0.5806 and got["ki_l"] == 1.7822 and got["ki_r"] == 1.6930
+    assert abs(got["kp_r"] - 0.1) < 1e-4          # valor propio: misma ganancia efectiva
+    again = {p[0]: p[1] for p in S.migrate_params(S.migrate_params(old))}
+    assert again == got                             # no se convierte dos veces

@@ -29,7 +29,7 @@ route (x, y)                                                      PWM to the L29
 
 | # | Block | Law | Main parameters |
 |---|---|---|---|
-| 1 | Wheel speed PI | `u = kp·e + ki·∫e`, anti-windup by conditional integration, 20 Hz | `kp_l ki_l kp_r ki_r` |
+| 1 | Wheel speed PI | `u = kp·e + ki·∫e`, anti-windup by conditional integration, 20 Hz | `kp_l ki_l kp_r ki_r` = 0.5806, 1.7822, 0.5309, 1.6930 (% PWM per mm/s, SIMC) |
 | 2 | v/w mixer | `left = v − w`, `right = v + w`, scaled together if one passes 1 | — |
 | 3 | Turn dead-zone | `w' = sign(w)·(dz + (1−dz)·|w|)` | `w_dz` (0.25) |
 | 4 | Heading hold | `w' = w + (kp·e + ki·∫e)/wg`, `e = ref − yaw`, `|·| ≤ 0.35` | `hh_kp hh_ki hh_wg` (2, 1, 3.8) |
@@ -52,6 +52,10 @@ What the lateral model changed in the controller:
 - 100 % differential PWM turns the car **2.15 × 100 °/s ≈ 3.8 rad/s**. Ideal wheel kinematics predict 7.6 rad/s: the rear wheels slip about half. That 3.8 is `hh_wg` (heading hold) and `w_max` (route following).
 - Small differentials barely turn the car at all → block [3], the turn dead-zone.
 - Without the IMU the heading must come from the encoders, which count the slipping turn too: the odometry uses an **effective track** of 347 mm (= 197 mm × 3.8 / 2.15) instead of the real 197 mm (`odo_track`, measured with *Calibrar giro…*).
+
+## Wheel PI gains
+
+Tuned with SIMC on the identified per-wheel models (slide 02.1): left Kp 0.5806, Ki 1.7822; right Kp 0.5309, Ki 1.6930, in % of PWM per mm/s, the same units as the MATLAB model. `main.c` multiplies them by 9.99 (`PI_PCT_TO_COUNTS`) because the timer counts 0–999. The GUI converts older saved values, which were in counts, on its own.
 
 ## How to change a gain
 
