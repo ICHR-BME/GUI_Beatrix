@@ -514,3 +514,24 @@ def test_loop_line_and_views():
     assert project_loop(rows, 1)[1][0] == 290 and project_loop(rows, 2)[2][0] == 47
     r, y, u = project_loop(rows, 3)
     assert (r[0], y[0], u[0]) == (-20, -12, 1)
+
+
+def test_double_lane_change_route():
+    import math
+    from control_gui import lanechange as LC
+    from control_gui import routines as R
+    p = LC.DLCParams()
+    pts = LC.points(p)
+    assert pts[0] == (0.0, 0.0) and abs(pts[-1][0] - p.total()) < 1e-9 and abs(pts[-1][1]) < 1e-9
+    assert abs(max(y for _, y in pts) - p.offset) < 1e-6          # izquierda primero
+    mid = [y for x, y in pts if p.entry + p.change + 0.1 < x < p.entry + p.change + p.lane - 0.1]
+    assert mid and all(abs(y - p.offset) < 1e-9 for y in mid)
+    right = LC.points(LC.DLCParams(left_first=False))
+    assert min(y for _, y in right) < -0.3
+    assert abs(LC.max_curvature(p) - 0.175 * (math.pi / 2.5) ** 2) < 1e-9
+    r = LC.to_routine("dlc", p, 0.7, 3.8)
+    assert r.source["mode"] == "dlc" and r.path[-1][1] == round(p.total(), 4)
+    xs, ys = R.predict_path(r.segments, 0.7, 3.8)          # por tiempo: termina cerca del final
+    assert abs(xs[-1] - p.total()) < 0.3 and abs(ys[-1]) < 0.15
+    assert LC.check(LC.DLCParams(change=0.8, back=0.8, offset=1.0), 0.5, 3.8, 0.7)
+    assert LC.DLCParams.from_dict(r.source) == p

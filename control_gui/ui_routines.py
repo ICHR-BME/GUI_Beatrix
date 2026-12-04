@@ -80,7 +80,10 @@ class RoutinesTab(QWidget):
         g.addWidget(button("Copiar y editar ruta…", "ghost", "Crea una copia de la rutina seleccionada como "
                            "tramos (distancia y giro) o coordenadas que puedes cambiar; la original no se toca",
                            slot=self.edit_copy, ico="edit"), 3, 0, 1, 2)
-        g.addWidget(button("Abrir carpeta", "ghost", slot=self.open_folder, ico="folder"), 4, 0, 1, 2)
+        g.addWidget(button("Doble cambio de carril…", "ghost", "Crea la maniobra de doble cambio de carril "
+                           "(ISO 3888-1 a escala) como ruta para «Seguir ruta»", slot=self.lane_change,
+                           ico="route"), 4, 0, 1, 2)
+        g.addWidget(button("Abrir carpeta", "ghost", slot=self.open_folder, ico="folder"), 5, 0, 1, 2)
         ll.addLayout(g)
         self.folder_lbl = faint("")
         ll.addWidget(self.folder_lbl)
@@ -416,6 +419,15 @@ class RoutinesTab(QWidget):
             self._how_changed(1)                 # estas rutas se siguen con «Seguir ruta + evasión»
             self.ctx.log("sys", f"Ruta «{r.name}» creada desde el mapa: {r.notes}")
 
+    def lane_change(self, params=None, name: str | None = None) -> None:
+        dlg = LaneChangeDialog(self, self.ctx, params, name)
+        if dlg.exec() and dlg.route is not None:
+            r = dlg.route
+            r.created = time.strftime("%Y-%m-%d %H:%M:%S")
+            self.add_recorded(r)
+            self._how_changed(1)                 # se sigue con «Seguir ruta», no por tiempo
+            self.ctx.log("sys", f"Rutina «{r.name}» creada: {r.notes}")
+
     def edit_copy(self) -> None:
         """Copia editable: las rutas del mapa vuelven a abrir lo que se escribió; las grabadas (o
         las de solo segmentos) se convierten en tramos rectos con sus esquinas."""
@@ -425,6 +437,10 @@ class RoutinesTab(QWidget):
             QMessageBox.information(self, "Copiar y editar", "Primero selecciona una rutina.")
             return
         src = dict(cur.source) if cur.source else {}
+        if src.get("mode") == "dlc":
+            from .lanechange import DLCParams
+            self.lane_change(DLCParams.from_dict(src), f"{cur.name} (copia)")
+            return
         if not src:
             if cur.path:
                 pts = N.path_from_pose_log(cur.path)
@@ -689,7 +705,8 @@ class RoutinesTab(QWidget):
             return True
         r = QMessageBox.question(
             self, "Ruta del mapa",
-            "Esta ruta viene del mapa. «Por tiempo» solo repite avanzar y girar a ciegas, con tiempos "
+            "Esta ruta no se grabó manejando (viene del mapa o es el doble carril). «Por tiempo» solo "
+            "repite avanzar y girar a ciegas, con tiempos "
             "calculados: el carro no sabe dónde está y casi nunca da las vueltas donde van.\n\n"
             "¿Cambiar a «Seguir ruta + evasión»?",
             QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel, QMessageBox.Yes)
@@ -874,3 +891,112 @@ class MapRouteDialog(QDialog):
                              "head_mode": self.head_mode.currentIndex(), "head": self.head.value(),
                              "close_loop": self.close_loop.isChecked()}
         self.ok_btn.setEnabled(True)
+
+
+class LaneChangeDialog(QDialog):
+    """Doble cambio de carril: tramos editables, vista previa y avisos con los datos del carro."""
+
+    def __init__(self, parent, ctx, params=None, name: str | None = None) -> None:
+        from .lanechange import DLCParams
+        super().__init__(parent)
+        self.ctx = ctx
+        self.setWindowTitle("Doble cambio de carril")
+        self.resize(900, 520)
+        self.route: R.Routine | None = None
+        p = params or DLCParams()
+        root = QHBoxLayout(self)
+        left = QVBoxLayout()
+        left.addWidget(muted("Recta → cambio al otro carril → recto → regreso → recta. Cada cambio es una "
+                             "curva suave (media coseno). Por defecto: ISO 3888-1 a escala 1:10."))
+        g = QGridLayout()
+        self.spins = {}
+        rows = [("entry", "Recta de entrada", p.entry, 0.0, 20.0, " m"),
+                ("change", "Cambio de carril", p.change, 0.3, 20.0, " m"),
+                ("lane", "Recto en el otro carril", p.lane, 0.0, 20.0, " m"),
+                ("back", "Regreso al carril", p.back, 0.3, 20.0, " m"),
+                ("exit", "Recta de salida", p.exit, 0.0, 20.0, " m"),
+                ("offset", "Desplazamiento lateral", p.offset, 0.05, 3.0, " m")]
+        for i, (k, lab, val, lo, hi, suf) in enumerate(rows):
+            sp = QDoubleSpinBox()
+            sp.setRange(lo, hi)
+            sp.setDecimals(2)
+            sp.setSingleStep(0.05 if k == "offset" else 0.25)
+            sp.setSuffix(suf)
+            sp.setValue(val)
+            sp.valueChanged.connect(self._update)
+            g.addWidget(QLabel(lab), i, 0)
+            g.addWidget(sp, i, 1)
+            self.spins[k] = sp
+        self.side = QComboBox()
+        self.side.addItems(["Primero a la izquierda", "Primero a la derecha"])
+        self.side.setCurrentIndex(0 if p.left_first else 1)
+        self.side.currentIndexChanged.connect(self._update)
+        g.addWidget(QLabel("Lado"), len(rows), 0)
+        g.addWidget(self.side, len(rows), 1)
+        self.name = QLineEdit(name or "Doble carril")
+        g.addWidget(QLabel("Nombre"), len(rows) + 1, 0)
+        g.addWidget(self.name, len(rows) + 1, 1)
+        left.addLayout(g)
+        self.info = faint("")
+        self.info.setWordWrap(True)
+        left.addWidget(self.info)
+        left.addStretch(1)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("Crear rutina")
+        bb.accepted.connect(self.accept)
+        bb.rejected.connect(self.reject)
+        self.ok_btn = bb.button(QDialogButtonBox.Ok)
+        left.addWidget(bb)
+        root.addLayout(left, 1)
+        self.plot = pg.PlotWidget()
+        style_plot(self.plot.getPlotItem(), "y (m, izquierda)", "x (m, adelante)")
+        self.plot.setAspectLocked(False)
+        root.addWidget(self.plot, 2)
+        self._update()
+
+    def params(self):
+        from .lanechange import DLCParams
+        return DLCParams(**{k: sp.value() for k, sp in self.spins.items()},
+                         left_first=self.side.currentIndex() == 0)
+
+    def _update(self, *_a) -> None:
+        from . import lanechange as LC
+        self.plot.clear()
+        self.route = None
+        p = self.params()
+        g = self.ctx.geom
+        try:
+            pts = LC.points(p)
+        except ValueError as exc:
+            self.info.setText(f"⚠ {exc}")
+            self.ok_btn.setEnabled(False)
+            return
+        xs, ys = [q[0] for q in pts], [q[1] for q in pts]
+        side = 1.0 if p.left_first else -1.0
+        half = max(0.12, min(0.3, p.offset * 0.6))        # medio carril, solo para dibujar
+        x1, x2 = p.entry, p.entry + p.change
+        x3, x4 = x2 + p.lane, x2 + p.lane + p.back
+        for (a, b, y0) in ((0, x1, 0.0), (x2, x3, side * p.offset), (x4, p.total(), 0.0)):
+            for yy in (y0 - half, y0 + half):
+                self.plot.plot([a, b], [yy, yy], pen=pg.mkPen(T.MUTED, width=1, style=Qt.DashLine))
+        self.plot.plot(xs, ys, pen=pg.mkPen(T.ACCENT, width=2.5))
+        self.plot.plot([0], [0], pen=None, symbol="t1", symbolSize=14, symbolBrush="#4ade80")
+        v_pct = self.ctx.speed.value() if hasattr(self.ctx, "speed") else 50
+        v = v_pct / 100.0 * g.v_max
+        ld = self.ctx.param("nav_ld", 0.7) if hasattr(self.ctx, "param") else 0.7
+        warn = LC.check(p, v, g.w_max, ld)
+        txt = (f"Total {p.total():.2f} m · curvatura máx. {LC.max_curvature(p):.2f} 1/m · pendiente máx. "
+               f"{LC.max_slope_deg(p):.0f}° · a {v_pct} % ({v:.2f} m/s) tarda ~{p.total() / max(v, 1e-3):.0f} s "
+               f"y pide hasta {v * LC.max_curvature(p):.2f} rad/s de giro (el carro da {g.w_max:.1f}).")
+        if warn:
+            txt += "\n⚠ " + "\n⚠ ".join(warn)
+        self.info.setText(txt)
+        self.route = LC.to_routine(self.name.text().strip() or "Doble carril", p, g.v_max, g.w_max,
+                                   v=max(0.15, min(1.0, v_pct / 100.0)))
+        self.ok_btn.setEnabled(True)
+
+    def accept(self) -> None:
+        self._update()
+        if self.route is not None:
+            self.route.name = self.name.text().strip() or "Doble carril"
+        super().accept()
