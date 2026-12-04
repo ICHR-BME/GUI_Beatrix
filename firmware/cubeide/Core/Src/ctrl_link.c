@@ -450,6 +450,17 @@ uint8_t CtrlLink_Send(float r, float y, float u)
     return tx_start((uint16_t)(p - s_tx));
 }
 
+uint8_t CtrlLink_SendLoop(const int16_t *v, uint8_t n)
+{
+    if (!uart_ready() || s_msgq_count) return 0;
+    char *p = s_tx;
+    *p++ = 'C'; *p++ = ',';
+    p = put_int(p, (int32_t)HAL_GetTick());
+    for (uint8_t i = 0; i < n && i < 12u; i++) { *p++ = ','; p = put_int(p, v[i]); }
+    *p++ = '\n';
+    return tx_start((uint16_t)(p - s_tx));
+}
+
 uint8_t CtrlLink_SendTelemetry(int32_t enc_l, int32_t enc_r, float yaw_deg,
                                float d1, float d2, float d3, float d4)
 {

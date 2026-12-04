@@ -464,6 +464,10 @@ class DemoPlant:
         tr = g.track_odo if g.track_odo > 0 else g.track
         vl = (v * g.v_max - w * g.w_max * tr / 2)
         vr = (v * g.v_max + w * g.w_max * tr / 2)
+        self._last_vw = (v, w)
+        lag = min(1.0, dt / 0.3)          # las ruedas tardan ~0.3 s (como la planta identificada)
+        pl, pr = getattr(self, "_last_wheels", (0.0, 0.0))
+        self._last_wheels = (pl + (vl - pl) * lag, pr + (vr - pr) * lag)
         ds, dth = (vl + vr) / 2 * dt, (vr - vl) / tr * dt
         nx = self.px + ds * math.cos(self.pth + dth / 2)
         ny = self.py + ds * math.sin(self.pth + dth / 2)
@@ -503,6 +507,27 @@ class DemoPlant:
 
     def _free(self, x, y, th) -> bool:
         return self._clearance(x, y, th) >= 0
+
+    def loop_line(self, t: float, r: float, y: float, u: float) -> str:
+        """Línea C,… como la del firmware. En Automático usa el lazo PI de la demo (r en m/s
+        → mm/s); si no, lo que se le pide a cada rueda y lo que hace el robot simulado."""
+        vmax = 600.0
+        if self.mode == 0:
+            rl = rr = r * 100.0
+            yl, yr = y * 100.0 + random.gauss(0, 2), y * 100.0 + random.gauss(0, 2)
+            ul = ur = u / self.umax * 100.0
+            g, gr = random.gauss(0, 0.5), 0.0
+        else:
+            v, w = getattr(self, "_last_vw", (0.0, 0.0))
+            rl, rr = (v - w) * vmax, (v + w) * vmax
+            vl, vr = getattr(self, "_last_wheels", (0.0, 0.0))
+            yl, yr = vl * 1000.0, vr * 1000.0
+            ul, ur = (v - w) * 100.0, (v + w) * 100.0
+            tr = self.geom.track_odo if self.geom.track_odo > 0 else self.geom.track
+            g = math.degrees((vr - vl) / tr)
+            gr = math.degrees(w * self.geom.w_max)
+        return "C,{:d},{:.0f},{:.0f},{:.0f},{:.0f},{:.0f},{:.0f},{:.0f},{:.0f}".format(
+            int(t * 1000), rl, rr, yl, yr, ul, ur, g, gr)
 
     def telemetry_line(self) -> str:
         by_pos = dict(zip(("FL", "FR", "L", "R"), self.distances()))

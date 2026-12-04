@@ -382,11 +382,17 @@ Medidas para la odometría y la vista previa. El diámetro de rueda (104.1 mm) y
 
 ## 11. Pestaña Respuesta
 
-- Gráfica de arriba: **r** (punteada) y **y**, más el **error** si activas la casilla. Gráfica de abajo: **u**.
+- Tres gráficas, de arriba abajo: **setpoint r** (punteada) y **salida y**; **error e = r − y** (la entrada del controlador; se quita con la casilla *Error e*); y **control u** (la salida del controlador: el PWM en %).
+- **Velocidad / Rueda izq. / Rueda der. / Giro** elige qué lazo ves:
+  - *Velocidad*: promedio de las dos ruedas. r = la velocidad que persigue el PI (en lazo abierto, la que se pide: comando × `vmax_mm`), y = velocidad medida con los encoders (mm/s), u = PWM promedio.
+  - *Rueda izq.* / *Rueda der.*: lo mismo para una sola rueda.
+  - *Giro*: r = giro pedido (w × `hh_wg`), y = giroscopio en °/s (sin IMU, la diferencia de encoders), u = PWM diferencial (der − izq)/2. + = izquierda.
+  - Cambiar de vista vuelve a dibujar todo lo que ya está en memoria; las métricas (Mp, tr, ts, ess) se calculan sobre la vista elegida.
+  - Necesita el firmware que manda la línea `C,t,rL,rR,yL,yR,uL,uR,g,gr` a 10 Hz. Con un firmware viejo solo llega el promedio r, y, u.
 - **Ventana**: cuántos segundos se ven.
 - **Pausar** congela la gráfica y deja hacer zoom con la rueda del mouse y arrastrar.
 - **Auto-escala** ajusta el eje vertical solo. Si la quitas, puedes hacer zoom vertical.
-- **Exportar CSV** guarda los datos (t, r, y, u) y **Imagen** guarda la gráfica en PNG.
+- **Exportar CSV** guarda los datos (t, r, y, u, e y, con el firmware nuevo, también las 8 columnas de cada rueda y el giro) y **Imagen** guarda la gráfica en PNG.
 - **Último escalón** (columna de la derecha) calcula **Mp**, **tr** (10–90 %), **ts** (banda del 2 %) y el **error en estado estacionario** del último cambio de referencia.
 
 ## 12. Atajos de teclado

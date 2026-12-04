@@ -213,6 +213,30 @@ class Telemetry:
     dist: tuple[float, float, float, float]  # cm
 
 
+@dataclass
+class LoopSample:
+    """Lazo de cada rueda (línea C,…): setpoint, velocidad medida, PWM y giro."""
+    t: float | None          # s (del MCU)
+    r_l: float               # setpoint rueda izq. (mm/s)
+    r_r: float
+    y_l: float               # velocidad medida con los encoders (mm/s)
+    y_r: float
+    u_l: float               # PWM aplicado (%)
+    u_r: float
+    g: float                 # giro medido (°/s, + = izquierda): giroscopio, o encoders sin IMU
+    g_ref: float             # giro pedido (°/s)
+
+
+def parse_loop(line: str) -> LoopSample | None:
+    s = line.strip()
+    if len(s) < 3 or s[0] not in "Cc" or s[1] != ",":
+        return None
+    vals = [_to_float(x) for x in s[2:].split(",")]
+    if len(vals) < 9 or any(v is None for v in vals[:9]):
+        return None
+    return LoopSample(vals[0] / 1000.0, *vals[1:9])
+
+
 def parse_telemetry(line: str) -> Telemetry | None:
     s = line.strip()
     if not s[:3].upper() == "TEL":

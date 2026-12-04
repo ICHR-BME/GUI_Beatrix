@@ -27,7 +27,7 @@ from . import protocol as P
 from . import routines as R
 from . import storage
 from . import theme as T
-from .analysis import DataBuffer, last_step_metrics
+from .analysis import LOOP_VIEWS, DataBuffer, LoopBuffer, last_step_metrics, project_loop
 from .icons import icon
 from .link import DEMO_PORT, BaseLink, DemoLink, SerialLink, list_serial_ports
 from .robot import RobotGeometry
@@ -151,6 +151,8 @@ class MainWindow(QMainWindow):
 
         self.link: BaseLink | None = None
         self.buf = DataBuffer()
+        self.loop_buf = LoopBuffer()
+        self.loop_view = 0
         self.mode = P.MODE_AUTO
         self.paused = False
         self.t_origin: float | None = None
@@ -401,8 +403,8 @@ class MainWindow(QMainWindow):
         al.addLayout(row(button("r = 0", "", slot=lambda: self.send_reference(0.0)),
                          button("Invertir", "", slot=lambda: self.send_reference(-self.ref_spin.value())),
                          None))
-        al.addWidget(muted("r = velocidad de las ruedas (un PI por rueda en la STM32). y = velocidad medida, "
-                           "u = PWM (−999…999). Se detiene sola tras auto_max_s segundos."))
+        al.addWidget(muted("r = velocidad de las ruedas en mm/s (un PI por rueda en la STM32). y = velocidad "
+                           "medida con los encoders, u = PWM en %. Se detiene sola tras auto_max_s segundos."))
         self.mode_pages.append(a)
         lay.addWidget(a)
 
@@ -457,14 +459,14 @@ class MainWindow(QMainWindow):
         self.adv_dist.setFocusPolicy(Qt.ClickFocus)  # que las flechas sigan manejando el carro
         self.adv_dist.setToolTip("Distancia a avanzar en línea recta desde donde está el carro")
         self.adv_dist.lineEdit().returnPressed.connect(self.advance_distance)
-        self.adv_avoid = QCheckBox("Esquivar")
+        self.adv_avoid = QCheckBox("Esquivar obstáculos al avanzar")
         self.adv_avoid.setToolTip("Si algo estorba, lo rodea y vuelve a la línea. Apagado: se detiene y "
                                   "espera mientras haya algo enfrente.")
         ml.addLayout(row(QLabel("Avanzar", objectName="muted"), self.adv_dist,
                          button("Ir", "primary", "Avanza esa distancia en línea recta, a la velocidad de "
                                 "arriba, y se detiene (sigue una ruta recta con la odometría)",
-                                slot=self.advance_distance, ico="target"),
-                         self.adv_avoid, spacing=8))
+                                slot=self.advance_distance, ico="target"), spacing=8))
+        ml.addWidget(self.adv_avoid)
         ml.addWidget(muted(f"W A S D o flechas · Q / E = velocidad −/+ · Espacio = paro · "
                            f"{key_label('Ctrl+R')} = grabar"))
         self.mode_pages.append(m)
@@ -516,9 +518,9 @@ class MainWindow(QMainWindow):
     def _build_kpis(self) -> QGridLayout:
         g = QGridLayout()
         g.setSpacing(10)
-        self.s_r = Kpi("Referencia r", T.C_REF)
+        self.s_r = Kpi("Setpoint r", T.C_REF)
         self.s_y = Kpi("Salida y", T.C_Y)
-        self.s_u = Kpi("Entrada u", T.C_U)
+        self.s_u = Kpi("Control u", T.C_U)
         self.s_e = Kpi("Error e", T.C_E)
         g.addWidget(self.s_r, 0, 0)
         g.addWidget(self.s_y, 0, 1)
@@ -564,14 +566,24 @@ class MainWindow(QMainWindow):
         self.win_spin.setValue(10)
         self.win_spin.setSuffix(" s")
         self.win_spin.setFixedWidth(70)
-        self.err_chk = QCheckBox("Error")
+        self.err_chk = QCheckBox("Error e")
+        self.err_chk.setToolTip("Gráfica de e = r − y: la entrada del controlador")
+        self.err_chk.setChecked(True)
         self.err_chk.toggled.connect(self._toggle_error)
+        self.view_seg = Segmented(LOOP_VIEWS, [
+            "Promedio de las dos ruedas: r y y en mm/s (encoders), u = PWM promedio en %",
+            "Rueda izquierda: su setpoint, su velocidad (encoder) y su PWM",
+            "Rueda derecha: su setpoint, su velocidad (encoder) y su PWM",
+            "Giro: r = giro pedido, y = giroscopio (o encoders si no hay IMU) en °/s, "
+            "u = PWM diferencial (der − izq) / 2"])
+        self.view_seg.changed.connect(self._set_loop_view)
         self.auto_chk = QCheckBox("Auto-escala")
         self.auto_chk.setChecked(True)
         self.auto_chk.toggled.connect(self._autoscale_changed)
         self.pause_btn = button("Pausar", "ghost", checkable=True, ico="pause")
         self.pause_btn.toggled.connect(self._pause)
-        v.addLayout(row(self.resp_note, None, QLabel("Ventana", objectName="muted"), self.win_spin, 8,
+        v.addLayout(row(self.resp_note, None, self.view_seg, 8, QLabel("Ventana", objectName="muted"),
+                        self.win_spin, 8,
                         self.err_chk, self.auto_chk, 8, self.pause_btn,
                         button("Limpiar", "ghost", slot=self.clear_data, ico="eraser"),
                         button("CSV", "ghost", "Exportar datos a CSV", slot=self.export_csv, ico="download"),
@@ -585,27 +597,80 @@ class MainWindow(QMainWindow):
         self.glw.setBackground(T.BG_SURFACE)
         fl.addWidget(self.glw)
         self.p1 = self.glw.addPlot(row=0, col=0)
-        style_plot(self.p1, "r, y")
+        style_plot(self.p1, "r, y [mm/s]")
         self.p1.setClipToView(True)
         self.p1.setDownsampling(auto=True, mode="peak")
         self.leg1 = legend(self.p1)
         self.leg1.setColumnCount(3)
-        self.c_r = self.p1.plot(name="Referencia r", pen=pg.mkPen(T.C_REF, width=1.5, style=Qt.DashLine))
-        self.c_y = self.p1.plot(name="Salida y", pen=pg.mkPen(T.C_Y, width=2.2))
-        self.c_e = pg.PlotDataItem(pen=pg.mkPen(T.C_E, width=1.3))
-        self.p2 = self.glw.addPlot(row=1, col=0)
-        style_plot(self.p2, "u", "tiempo [s]")
+        self.c_r = self.p1.plot(name="Setpoint r", pen=pg.mkPen(T.C_REF, width=1.5, style=Qt.DashLine))
+        self.c_y = self.p1.plot(name="Salida y (encoders)", pen=pg.mkPen(T.C_Y, width=2.2))
+        self.p_e = self.glw.addPlot(row=1, col=0)
+        style_plot(self.p_e, "e [mm/s]")
+        self.p_e.setClipToView(True)
+        self.p_e.setDownsampling(auto=True, mode="peak")
+        legend(self.p_e)
+        self.c_e = self.p_e.plot(name="Error e = r − y  (entrada del controlador)", pen=pg.mkPen(T.C_E, width=1.6))
+        self.p_e.addLine(y=0, pen=pg.mkPen((120, 120, 120, 120), width=1))
+        self.p_e.setXLink(self.p1)
+        self.p2 = self.glw.addPlot(row=2, col=0)
+        style_plot(self.p2, "u [% PWM]", "tiempo [s]")
         self.p2.setClipToView(True)
         self.p2.setDownsampling(auto=True, mode="peak")
         legend(self.p2)
-        self.c_u = self.p2.plot(name="Entrada u", pen=pg.mkPen(T.C_U, width=2),
+        self.c_u = self.p2.plot(name="Control u = PWM  (salida del controlador)", pen=pg.mkPen(T.C_U, width=2),
                                 fillLevel=0, brush=pg.mkBrush(212, 160, 112, 26))
         self.p2.setXLink(self.p1)
         self.glw.ci.layout.setRowStretchFactor(0, 3)
         self.glw.ci.layout.setRowStretchFactor(1, 2)
+        self.glw.ci.layout.setRowStretchFactor(2, 2)
         self.glw.ci.layout.setSpacing(10)
         v.addWidget(frame, 1)
+        self.loop_hint = muted("")
+        v.addWidget(self.loop_hint)
+        self._loop_labels()
         return w
+
+    # textos de la vista del lazo
+    _VIEW_TXT = [
+        ("r, y [mm/s]", "e [mm/s]", "u [% PWM]", "Salida y (encoders)",
+         "Promedio de las dos ruedas. r = velocidad que persigue el PI (o la pedida, en lazo abierto), "
+         "y = velocidad medida con los encoders, u = PWM aplicado."),
+        ("r, y [mm/s]", "e [mm/s]", "u [% PWM]", "Salida y (encoder izq.)",
+         "Rueda izquierda: su setpoint, su velocidad (encoder) y su PWM."),
+        ("r, y [mm/s]", "e [mm/s]", "u [% PWM]", "Salida y (encoder der.)",
+         "Rueda derecha: su setpoint, su velocidad (encoder) y su PWM."),
+        ("r, y [°/s]", "e [°/s]", "u [% PWM dif.]", "Salida y (giroscopio)",
+         "Giro: r = giro pedido (w × 3.8 rad/s), y = giroscopio (diferencia de encoders si no hay IMU), "
+         "u = PWM diferencial (der − izq) / 2. + = izquierda."),
+    ]
+
+    def _loop_labels(self) -> None:
+        ly, le, lu, yname, hint = self._VIEW_TXT[self.loop_view]
+        self.p1.setLabel("left", ly, color=T.FAINT)
+        self.p_e.setLabel("left", le, color=T.FAINT)
+        self.p2.setLabel("left", lu, color=T.FAINT)
+        try:
+            self.leg1.getLabel(self.c_y).setText(yname)
+        except Exception:  # noqa: BLE001 - versiones viejas de pyqtgraph
+            pass
+        self.loop_hint.setText(hint if self.loop_buf.n or self.buf.n == 0 else
+                               "Firmware viejo: manda solo r, y, u promedio (actualiza la STM32 para ver "
+                               "cada rueda y el giro).")
+
+    def _set_loop_view(self, i: int) -> None:
+        self.loop_view = i
+        self.view_seg.set(i)
+        self.settings.setValue("loop_view", i)
+        if self.loop_buf.n:
+            rows = self.loop_buf.view()
+            r, y, u = project_loop(rows[:, 1:], i)
+            self.buf.clear()
+            self.buf.extend(rows[:, 0].copy(), r, y, u)
+            self.last = (r[-1], y[-1], u[-1])
+        self._loop_labels()
+        for s_ in (self.m_os, self.m_tr, self.m_ts, self.m_ess):
+            s_.set(None)
+        self._update_metrics()
 
     def _build_console(self) -> QWidget:
         self.console_box = QWidget()
@@ -1446,11 +1511,13 @@ class MainWindow(QMainWindow):
     # ================================================================ datos
     def clear_data(self) -> None:
         self.buf.clear()
+        self.loop_buf.clear()
         self.t_origin = None
         self.mcu_t_offset = 0.0
         self.mcu_t_last = None
         for c in (self.c_r, self.c_y, self.c_u, self.c_e):
             c.setData([], [])
+        self._loop_labels()
         for s in (self.m_os, self.m_tr, self.m_ts, self.m_ess):
             s.set(None)
 
@@ -1487,6 +1554,7 @@ class MainWindow(QMainWindow):
         use_pc = self.tmode_cb.currentData() == "pc"
         n = len(samples)
         tt, rr, yy, uu = np.empty(n), np.empty(n), np.empty(n), np.empty(n)
+        loop_rows = []
         for i, (pc_t, s) in enumerate(samples):
             if s.t is not None and not use_pc:
                 if self.mcu_t_last is not None and s.t + self.mcu_t_offset < self.mcu_t_last - 0.5:
@@ -1500,7 +1568,18 @@ class MainWindow(QMainWindow):
                 if self.t_origin is None:
                     self.t_origin = pc_t
                 tt[i] = pc_t - self.t_origin
-            rr[i], yy[i], uu[i] = s.r, s.y, s.u
+            if isinstance(s, P.LoopSample):
+                row = np.array([tt[i], s.r_l, s.r_r, s.y_l, s.y_r, s.u_l, s.u_r, s.g, s.g_ref])
+                loop_rows.append(row)
+                r_, y_, u_ = project_loop(row[None, 1:], self.loop_view)
+                rr[i], yy[i], uu[i] = r_[0], y_[0], u_[0]
+            else:
+                rr[i], yy[i], uu[i] = s.r, s.y, s.u
+        if loop_rows:
+            first = self.loop_buf.n == 0
+            self.loop_buf.extend(np.array(loop_rows))
+            if first:
+                self._loop_labels()
         self.buf.extend(tt, rr, yy, uu)
         if self.logger.active:
             self.logger.control(tt, rr, yy, uu)
@@ -1587,11 +1666,15 @@ class MainWindow(QMainWindow):
             self.c_u.setData(t, uu, connect="finite")
             if self.err_chk.isChecked():
                 self.c_e.setData(t, rr - yy, connect="finite")
+            else:
+                self.c_e.setData([], [])
             t1 = t[-1]
             self.p1.setXRange(max(0.0, t1 - self.win_spin.value()), max(t1, self.win_spin.value() * 0.02),
                               padding=0)
             if self.auto_chk.isChecked():
-                self._fit_y(self.p1, [rr, yy] + ([rr - yy] if self.err_chk.isChecked() else []))
+                self._fit_y(self.p1, [rr, yy])
+                if self.err_chk.isChecked():
+                    self._fit_y(self.p_e, [rr - yy])
                 self._fit_y(self.p2, [uu])
 
     @staticmethod
@@ -1607,22 +1690,26 @@ class MainWindow(QMainWindow):
         plot.setYRange(lo - pad, hi + pad, padding=0)
 
     def _toggle_error(self, on: bool) -> None:
-        if on:
-            self.p1.addItem(self.c_e)
-            self.leg1.addItem(self.c_e, "Error e")
-        else:
-            self.leg1.removeItem(self.c_e)
-            self.p1.removeItem(self.c_e)
+        """La gráfica del error (entrada del controlador) se quita o se pone entre r/y y u."""
+        lay = self.glw.ci
+        if on and self.p_e.scene() is None:
+            lay.removeItem(self.p2)
+            lay.addItem(self.p_e, row=1, col=0)
+            lay.addItem(self.p2, row=2, col=0)
+        elif not on and self.p_e.scene() is not None:
+            lay.removeItem(self.p_e)
+            lay.removeItem(self.p2)
+            lay.addItem(self.p2, row=1, col=0)
 
     def _autoscale_changed(self, on: bool) -> None:
-        for p in (self.p1, self.p2):
+        for p in (self.p1, self.p_e, self.p2):
             p.setMouseEnabled(x=False, y=not on)
 
     def _pause(self, on: bool) -> None:
         self.paused = on
         self.pause_btn.setText(" Reanudar" if on else " Pausar")
         self.pause_btn.setIcon(icon("play" if on else "pause", T.MUTED))
-        for p in (self.p1, self.p2):
+        for p in (self.p1, self.p_e, self.p2):
             p.setMouseEnabled(x=on, y=on or not self.auto_chk.isChecked())
 
     def _update_metrics(self) -> None:
@@ -1651,11 +1738,19 @@ class MainWindow(QMainWindow):
         if not path:
             return
         t, r, y, u = self.buf.view(None)
+        full = self.loop_buf.n == len(t)
+        rows = self.loop_buf.view()[:, 1:] if full else None
         with open(path, "w", newline="") as fh:
             wr = csv.writer(fh)
-            wr.writerow(["t_s", "r", "y", "u"])
-            for rw in zip(t, r, y, u):
-                wr.writerow([f"{v:.6g}" for v in rw])
+            head = ["t_s", "r", "y", "u", "e"]
+            if full:
+                head += list(LoopBuffer.COLS) + [f"vista={LOOP_VIEWS[self.loop_view]}"]
+            wr.writerow(head)
+            for i, rw in enumerate(zip(t, r, y, u, r - y)):
+                out = [f"{v:.6g}" for v in rw]
+                if full:
+                    out += [f"{v:.6g}" for v in rows[i]]
+                wr.writerow(out)
         self.log("sys", f"Exportadas {len(t)} muestras a {path}")
 
     def export_png(self) -> None:
@@ -1675,6 +1770,8 @@ class MainWindow(QMainWindow):
         i = self.tmode_cb.findData(s.value("tmode", "auto"))
         self.tmode_cb.setCurrentIndex(max(0, i))
         self.win_spin.setValue(int(s.value("window", 10)))
+        lv = s.value("loop_view", 0)
+        self._set_loop_view(int(lv) if str(lv).isdigit() and int(lv) < len(LOOP_VIEWS) else 0)
         self.speed.setValue(int(s.value("speed", 50)))
         self.ref_spin.setValue(float(s.value("ref", 1.0)))
         self.ev_stop.setValue(self.param("d_stop", 25))

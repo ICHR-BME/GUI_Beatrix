@@ -107,6 +107,7 @@ static float   ol_l = 0.f, ol_r = 0.f;            /* lazo abierto: −1…1 */
 
 /* señales para la GUI */
 static float y_out = 0.f, u_out = 0.f;
+static float w_cmd = 0.f;                           /* giro pedido este ciclo (−1…1), para la GUI */
 static uint32_t auto_ms = 0;
 static uint8_t  fault = 0;
 
@@ -857,6 +858,7 @@ static float turn_dz(float w)
 static void drive_vw(float v, float w)
 {
     float l, r;
+    w_cmd = w;
     Control_MixVW(v, w, &l, &r);
     if (CtrlLink_Param("drive_pi", 0.f) > 0.5f) {       /* por velocidad con el PI */
         const float vmax = CtrlLink_Param("vmax_mm", 600.f);
@@ -884,6 +886,7 @@ static void control_step(uint32_t k)
 
     float v = 0.f, w = 0.f;
     uint8_t auto_pi = 0;
+    w_cmd = 0.f;
     static uint8_t last_mode = 0xFF;
     if (ctrl.mode != last_mode) {                         /* cambio de modo: todo en cero */
         last_mode = ctrl.mode;
@@ -963,6 +966,31 @@ static void control_step(uint32_t k)
         motor_out(ol_l * PWM_MAX, ol_r * PWM_MAX);
         if (!auto_pi) u_out = 0.5f * (pwm_l + pwm_r);
     }
+}
+
+/* Lazo de cada rueda para la pestaña Respuesta de la GUI:
+ * setpoint (lo que persigue el PI, o en lazo abierto lo que se pide: comando × vmax_mm),
+ * velocidad medida por los encoders, PWM aplicado y giro medido / pedido. */
+static void send_loop(void)
+{
+    const float vmax = CtrlLink_Param("vmax_mm", 600.f);
+    const float rl = use_pi ? tgt_l : ol_l * vmax;
+    const float rr = use_pi ? tgt_r : ol_r * vmax;
+    float g;                                              /* °/s, + = izquierda */
+    if (imu_ok && !isnan(yaw_deg)) {
+        g = CtrlLink_Param("yaw_sign", 1.f) * (mpu.gz - hdg.bias);
+    } else {
+        const float track = CtrlLink_Param("odo_track", 347.f);
+        g = (speed_r - speed_l) / (track > 1.f ? track : 1.f) * 57.29578f;
+    }
+    const float gr = w_cmd * CtrlLink_Param("hh_wg", 3.8f) * 57.29578f;
+    const int16_t v[8] = {
+        (int16_t)lroundf(rl), (int16_t)lroundf(rr),
+        (int16_t)lroundf(speed_l), (int16_t)lroundf(speed_r),
+        (int16_t)lroundf(pwm_l * 100.f / PWM_MAX), (int16_t)lroundf(pwm_r * 100.f / PWM_MAX),
+        (int16_t)lroundf(g), (int16_t)lroundf(gr)
+    };
+    CtrlLink_SendLoop(v, 8u);
 }
 
 static void oled_splash(void)
@@ -1106,7 +1134,7 @@ int main(void)
       if (k % TEL_EVERY == 0)
         CtrlLink_SendTelemetry(enc_l, enc_r, yaw_deg, dist_cm[0], dist_cm[1], dist_cm[2], dist_cm[3]);
       else if (k % SEND_EVERY == 0)
-        CtrlLink_Send(ctrl.mode == CTRL_MODE_AUTO ? ctrl.ref : NAN, y_out, u_out);
+        send_loop();                /* C,t,rL,rR,yL,yR,uL,uR,g,gr (antes t,r,y,u) */
       else if (k % 50u == 27u)
         send_mag();
     }

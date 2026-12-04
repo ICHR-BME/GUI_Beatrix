@@ -6,6 +6,52 @@ from dataclasses import dataclass
 import numpy as np
 
 
+LOOP_VIEWS = ["Velocidad", "Rueda izq.", "Rueda der.", "Giro"]
+
+
+def project_loop(rows: np.ndarray, view: int):
+    """De las columnas del lazo (rL, rR, yL, yR, uL, uR, g, g_ref) saca r, y, u según la vista:
+    0 promedio de las ruedas, 1 izquierda, 2 derecha, 3 giro (u = PWM diferencial)."""
+    rl, rr, yl, yr, ul, ur, g, gr = (rows[:, i] for i in range(8))
+    if view == 1:
+        return rl, yl, ul
+    if view == 2:
+        return rr, yr, ur
+    if view == 3:
+        return gr, g, (ur - ul) / 2.0
+    return (rl + rr) / 2.0, (yl + yr) / 2.0, (ul + ur) / 2.0
+
+
+class LoopBuffer:
+    """t + las 8 columnas de la línea C (para cambiar de vista y exportar todo)."""
+
+    COLS = ("r_l_mm_s", "r_r_mm_s", "y_l_mm_s", "y_r_mm_s", "u_l_pct", "u_r_pct", "g_dps", "g_ref_dps")
+
+    def __init__(self, capacity: int = 300_000) -> None:
+        self.cap = capacity
+        self.a = np.empty((capacity, 9))
+        self.n = 0
+
+    def clear(self) -> None:
+        self.n = 0
+
+    def extend(self, rows: np.ndarray) -> None:
+        k = len(rows)
+        if k == 0:
+            return
+        if k >= self.cap:
+            rows, k = rows[-self.cap:], self.cap
+        if self.n + k > self.cap:
+            keep = self.cap - k
+            self.a[:keep] = self.a[self.n - keep:self.n]
+            self.n = keep
+        self.a[self.n:self.n + k] = rows
+        self.n += k
+
+    def view(self) -> np.ndarray:
+        return self.a[:self.n]
+
+
 class DataBuffer:
     """Arreglos t, r, y, u con capacidad fija (descarta lo más viejo)."""
 

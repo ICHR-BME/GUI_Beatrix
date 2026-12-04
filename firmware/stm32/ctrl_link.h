@@ -11,7 +11,10 @@
  *
  * Protocolo (texto, una línea por mensaje, termina en '\n'):
  *   STM32 -> PC
- *     t_ms,r,y,u                          muestra del lazo de control
+ *     t_ms,r,y,u                          muestra del lazo de control (formato viejo)
+ *     C,t_ms,rL,rR,yL,yR,uL,uR,g,gr       lazo de cada rueda: setpoint rL/rR y velocidad
+ *                                         medida yL/yR (mm/s), PWM uL/uR (%), giro medido g y
+ *                                         pedido gr (°/s, + = izquierda)  (CtrlLink_SendLoop)
  *     TEL,t_ms,encL,encR,yaw,d1,d2,d3,d4  telemetría del robot (CtrlLink_SendTelemetry)
  *     QS,<i> / QE                         la rutina guardada empezó el segmento i / terminó
  *     WS,<i>,<e> / WE,<r>                 ruta: va en el punto i, estado e / terminó (1 llegó)
@@ -74,6 +77,7 @@ void    CtrlLink_Init(UART_HandleTypeDef *huart, float initial_ref);
 void    CtrlLink_AddMirror(UART_HandleTypeDef *huart);
 void    CtrlLink_Poll(void);                       /* llamar seguido en el while(1)   */
 uint8_t CtrlLink_Send(float r, float y, float u);  /* 1 = enviado, 0 = UART ocupado   */
+uint8_t CtrlLink_SendLoop(const int16_t *v, uint8_t n);   /* "C,t,v0,v1,…" (enteros)   */
 uint8_t CtrlLink_SendTelemetry(int32_t enc_l, int32_t enc_r, float yaw_deg,
                                float d1, float d2, float d3, float d4);  /* NAN = sin dato */
 void    CtrlLink_Print(const char *msg);           /* texto libre -> consola de la GUI */

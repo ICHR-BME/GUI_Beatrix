@@ -500,3 +500,17 @@ def test_pi_gains_migrate_from_counts_to_percent():
     assert abs(got["kp_r"] - 0.1) < 1e-4          # valor propio: misma ganancia efectiva
     again = {p[0]: p[1] for p in S.migrate_params(S.migrate_params(old))}
     assert again == got                             # no se convierte dos veces
+
+
+def test_loop_line_and_views():
+    import numpy as np
+    from control_gui.analysis import project_loop
+    s = P.parse_loop("C,12345,300,310,290,305,45,47,-12,-20")
+    assert s is not None and s.t == 12.345 and s.r_l == 300 and s.u_r == 47 and s.g_ref == -20
+    assert P.parse_loop("C,1,2,3") is None and P.parse_loop("TEL,1,2,3,4,5,6,7,8") is None
+    rows = np.array([[300, 310, 290, 305, 45, 47, -12, -20]], dtype=float)
+    r, y, u = project_loop(rows, 0)
+    assert (r[0], y[0], u[0]) == (305, 297.5, 46)
+    assert project_loop(rows, 1)[1][0] == 290 and project_loop(rows, 2)[2][0] == 47
+    r, y, u = project_loop(rows, 3)
+    assert (r[0], y[0], u[0]) == (-20, -12, 1)

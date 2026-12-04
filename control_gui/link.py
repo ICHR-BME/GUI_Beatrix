@@ -13,7 +13,7 @@ from dataclasses import dataclass
 import serial
 from serial.tools import list_ports
 
-from .protocol import Sample, Telemetry, parse_event, parse_line, parse_telemetry
+from .protocol import Sample, Telemetry, parse_event, parse_line, parse_loop, parse_telemetry
 from .sim import DemoPlant
 
 DEMO_PORT = "DEMO"
@@ -175,7 +175,7 @@ class BaseLink:
                 # el avance se ve en la barra, no en la consola
                 self._log.put(("rx", line.rstrip()))
             return
-        smp = parse_line(line, self.mcu_time_unit)
+        smp = parse_loop(line) or parse_line(line, self.mcu_time_unit)
         if smp is None:
             if line.strip():
                 self._log.put(("rx", line.rstrip()))
@@ -275,8 +275,8 @@ class DemoLink(BaseLink):
             r, y, u = plant.step(dt)
             k += 1
             now = time.perf_counter()
-            line = f"{k * dt:.3f},{r:.4f},{y:.4f},{u:.4f}"
-            self._handle_line(line, now)
+            if k % 20 == 0:  # lazo de cada rueda a 10 Hz, como el firmware
+                self._handle_line(plant.loop_line(k * dt, r, y, u), now)
             if k % 10 == 0:  # telemetría a 20 Hz
                 self._handle_line(plant.telemetry_line(), now)
             for ev in plant.pop_events():
