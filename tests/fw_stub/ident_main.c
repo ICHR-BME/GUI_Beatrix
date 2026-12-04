@@ -14,6 +14,7 @@ int main(int argc, char **argv)
         for (int k = 0; k < 25; k++) {
             v[k][0] = (k % 7) * 100 - 300; v[k][1] = -v[k][0];
             v[k][2] = k * k - 3 * k; v[k][3] = -7 * k + (k % 5) * 40; v[k][4] = k * 123 - 900;
+            v[k][5] = (k * 37) % 400 - 200;
         }
         const int32_t prev[IDENT_CH] = {0, 0, 0, 0, 0};
         char out[2 * IDENT_CH * 25 + 1];

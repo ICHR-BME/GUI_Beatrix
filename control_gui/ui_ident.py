@@ -162,6 +162,11 @@ class IdentTab(QWidget):
         self.pause = QCheckBox("Pausar entre repeticiones para regresar el robot")
         self.pause.setChecked(True)
         l2.addWidget(self.pause)
+        self.closed = QCheckBox("Con el PI de cada rueda (entrada = velocidad)")
+        self.closed.setToolTip("Los % pasan a ser % de vmax_mm y van como referencia de velocidad al PI de "
+                               "cada rueda. Para identificar el lazo externo (giro) sobre el lazo interno.")
+        self.closed.toggled.connect(self._update_preview)
+        l2.addWidget(self.closed)
         self.obst = QCheckBox("Detener si hay obstáculo enfrente (d_stop)")
         self.obst.setChecked(True)
         l2.addWidget(self.obst)
@@ -202,7 +207,7 @@ class IdentTab(QWidget):
         # ---------------- gráficas
         right = QVBoxLayout()
         right.setSpacing(10)
-        pc, pl = card("Entrada (PWM de cada rueda)")
+        pc, pl = card("Entrada (cada rueda)")
         self.p_in = pg.PlotWidget()
         style_plot(self.p_in.getPlotItem(), "PWM (%)", "t (s)")
         legend(self.p_in.getPlotItem())
@@ -242,7 +247,7 @@ class IdentTab(QWidget):
             stop_on_obstacle=self.obst.isChecked(), base=self.base.value(), d1=self.d1.value(),
             d2=self.d2.value(), ramp_ms=self.ramp.value(), dwell_ms=self.dwell.value(),
             amp=self.amp.value(), period_ms=self.period.value(), gap_ms=self.gap.value(),
-            direction=1 if self.side.currentIndex() == 0 else -1)
+            direction=1 if self.side.currentIndex() == 0 else -1, closed=self.closed.isChecked())
 
     def _kind_changed(self, i: int = 0) -> None:
         self._kind = i
@@ -271,7 +276,9 @@ class IdentTab(QWidget):
         err = cfg.check()
         warn = cfg.warning()
         total = cfg.total_ms() / 1000
-        self.dur.setText(f"Dura {total:.2f} s · {cfg.total_ms() // ID.TICK_MS} muestras"
+        unit = "% de vmax_mm" if cfg.closed else "% de PWM"
+        self.p_in.getPlotItem().setLabel("left", unit)
+        self.dur.setText(f"Dura {total:.2f} s · {cfg.total_ms() // ID.TICK_MS} muestras · valores en {unit}"
                          + (f"  ⚠ {err}" if err else f"  (máx. {ID.MAX_SAMPLES * ID.TICK_MS / 1000:.0f} s)")
                          + (f"  ⚠ {warn}" if warn and not err else ""))
         if err:
@@ -293,6 +300,7 @@ class IdentTab(QWidget):
         self.open_btn.setEnabled(self.folder is not None)
         for _ql, w, _k in self._rows:
             w.setEnabled(self.state == self.IDLE)
+        self.closed.setEnabled(self.state == self.IDLE)
         self.kind.setEnabled(self.state == self.IDLE)
 
     def _set(self, state: int, text: str) -> None:
@@ -411,14 +419,15 @@ class IdentTab(QWidget):
         p = self.ctx.params_tab
         mm_l = ID.mm_per_tick(p.value("cpr_l", 493.87), p.value("wheel_mm", 102))
         mm_r = ID.mm_per_tick(p.value("cpr_r", 493.69), p.value("wheel_mm", 102))
-        rows = ID.to_rows(self.rep, self.dl, mm_l, mm_r, p.value("track_mm", 197.1))
+        rows = ID.to_rows(self.rep, self.dl, mm_l, mm_r, p.value("track_mm", 197.1), self.cfg,
+                          p.value("vmax_mm", 600))
         name = f"rep{self.rep:02d}.csv"
         ID.write_csv(self.folder / name, rows)
         self.all_rows = [r for r in self.all_rows if r[0] != self.rep] + rows
         ID.write_csv(self.folder / "todas.csv", self.all_rows)
         self.rep_info = [r for r in self.rep_info if r["rep"] != self.rep]
         self.rep_info.append({"rep": self.rep, "n": self.dl.n, "reason": self.dl.reason, "file": name})
-        params = {k: p.value(k, 0) for k in ("cpr_l", "cpr_r", "wheel_mm", "track_mm")}
+        params = {k: p.value(k, 0) for k in ("cpr_l", "cpr_r", "wheel_mm", "track_mm", "vmax_mm")}
         ID.write_info(self.folder, self.cfg, params, self.rep_info)
         self._plot_rep(rows)
         self.prog.setValue(1000)
@@ -435,13 +444,16 @@ class IdentTab(QWidget):
         t = [r[1] for r in rows]
         col = REP_COLORS[(self.rep - 1) % len(REP_COLORS)]
         if self.cfg.is_maneuver():
-            self.p_out.plot(t, [r[10] for r in rows], pen=pg.mkPen(col, width=2), name=f"IMU rep {self.rep}")
+            self.p_out.plot(t, [r[14] for r in rows], pen=pg.mkPen(col, width=2), name=f"gyro rep {self.rep}")
             if self.rep == 1:
                 self.p_out.plot(t, [r[11] for r in rows], pen=pg.mkPen(col, width=1, style=pg.QtCore.Qt.DashLine),
                                 name="ruedas")
             self.p_xy.plot([r[12] / 1000 for r in rows], [r[13] / 1000 for r in rows], pen=pg.mkPen(col, width=2))
             return
         self.p_out.plot(t, [r[8] for r in rows], pen=pg.mkPen(col, width=2), name=f"v rep {self.rep}")
+        if self.cfg.closed and self.rep == 1:
+            self.p_out.plot(t, [(r[15] + r[16]) / 2 for r in rows],
+                            pen=pg.mkPen(col, width=1, style=pg.QtCore.Qt.DotLine), name="referencia")
         if self.rep == 1:
             self.p_out.plot(t, [r[6] for r in rows], pen=pg.mkPen(col, width=1, style=pg.QtCore.Qt.DashLine),
                             name="izq.")

@@ -95,5 +95,42 @@ int main(void)
         HeadingCal_t r = Heading_CalFinish(&h);
         printf("half_ok %d\n", r.ok);
     }
+    /* 6) ir recto: planta del fishhook (giro = 3.8 rad/s por unidad de w, tau 0.25 s) más una
+     *    deriva constante de 8 °/s por el terreno. 10 s avanzando a v = 0.5 sin girar. */
+    for (int wrong = 0; wrong < 2; wrong++) {
+        HeadingHold_t hh = {0};
+        float yaw = 0.f, rate = 0.f, max_err = 0.f, w_cmd;
+        int warned = 0;
+        for (int i = 0; i < 1000; i++) {
+            uint8_t warn;
+            const float meas = wrong ? -yaw : yaw;               /* yaw_sign al revés */
+            w_cmd = HeadingHold_Step(&hh, 1, 0.5f, 0.f, meas, wrong ? -rate : rate, 2.f, 1.f, 3.8f, DT, &warn);
+            warned |= warn;
+            const float target = 3.8f * w_cmd * 57.2958f - 8.f;  /* °/s */
+            rate += DT * (target - rate) / 0.25f;
+            yaw += rate * DT;
+            if (i > 300) { float e = fabsf(yaw); if (e > max_err) max_err = e; }
+        }
+        printf("%s %.3f\n", wrong ? "hold_wrong_yaw" : "hold_yaw", yaw);
+        printf("%s %.3f\n", wrong ? "hold_wrong_maxerr" : "hold_maxerr", max_err);
+        printf("%s %.3f\n", wrong ? "hold_wrong_final" : "hold_final", fabsf(yaw));
+        printf("%s %d\n", wrong ? "hold_wrong_warn" : "hold_warn", warned);
+    }
+    /* 7) sin ir recto, la misma deriva: el robot se va */
+    {
+        float yaw = 0.f;
+        for (int i = 0; i < 1000; i++) yaw += -8.f * DT;
+        printf("nohold_yaw %.3f\n", yaw);
+    }
+    /* 8) al soltar el giro, espera a que deje de girar antes de fijar el rumbo */
+    {
+        HeadingHold_t hh = {0};
+        uint8_t warn;
+        float w1 = HeadingHold_Step(&hh, 1, 0.5f, 0.3f, 10.f, 60.f, 2.f, 1.f, 3.8f, DT, &warn);   /* girando */
+        float w2 = HeadingHold_Step(&hh, 1, 0.5f, 0.f, 20.f, 60.f, 2.f, 1.f, 3.8f, DT, &warn);    /* soltó, aún gira */
+        printf("turn_passthrough %d\n", w1 == 0.3f && w2 == 0.f && !hh.latched);
+        for (int i = 0; i < 5; i++) HeadingHold_Step(&hh, 1, 0.5f, 0.f, 25.f, 5.f, 2.f, 1.f, 3.8f, DT, &warn);
+        printf("latched_ref %.1f\n", hh.ref);
+    }
     return 0;
 }

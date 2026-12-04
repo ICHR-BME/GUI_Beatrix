@@ -57,6 +57,7 @@ Después de un error, manda `S` (o cambia de modo) para seguir.
 | `pwm_ramp` | 4 | Rampa del PWM: × 100 % por segundo (4 = de 0 a tope en 0.25 s; 0 = sin rampa). Frenar sigue siendo inmediato |
 | `cpr_l`, `cpr_r` | 493.87, 493.69 | Pulsos por vuelta de rueda contando **un flanco de A** (el firmware cuenta 4×) |
 | `wheel_mm`, `track_mm` | 102, 197.1 | Diámetro de rueda y distancia entre ruedas |
+| `hh_on`, `hh_kp`, `hh_ki`, `hh_wg` | 1, 2.0, 1.0, 3.8 | Ir recto: PI de rumbo con el yaw del IMU cuando se avanza sin girar (Manual, Automático, rutinas). `hh_wg` = rad/s de giro real por unidad de w (de la prueba fishhook) |
 | `mag_k` | 0.05 | Qué tan rápido corrige la brújula el yaw (1/s; 0 = solo giroscopio) |
 | `mag_ox` … `mag_dir` | 0 | Calibración de la brújula; los llena «Calibrar brújula» |
 
@@ -108,8 +109,9 @@ La pestaña **Planta** de la GUI usa estos comandos; la STM32 genera la entrada 
 | `I,S,2,u0,lo,hi,pre_ms,bit_ms,orden,periodos,binaria,semilla,post_ms,obst` | PRBS (binaria = 1) o APRBS (binaria = 0) entre lo y hi |
 | `I,S,3,base,d1,d2,pre_ms,rampa_ms,dwell_ms,hold_ms,post_ms,dir,obst` | Fishhook (giro δ: izq = base − dir·δ, der = base + dir·δ) |
 | `I,S,4,base,amp,periodo_ms,gap_ms,pre_ms,post_ms,dir,obst` | Doble cambio de carril (seno, recto, seno al revés) |
+| …`,pi` al final | 1 = los % son de `vmax_mm` y van al PI de cada rueda (lazo cerrado); 0 = PWM directo |
 | `I,A` | Aborta (guarda lo que lleva) |
 | `I,D` / `I,D,b` | Descarga todo / reenvía el bloque b |
 | `I,Q` | Estado: `IDQ,estado,n` |
 
-Respuestas: `IDS,total_ms`, `IDF,n,motivo` (0 completa, 1 paro, 2 obstáculo, 3 falla), y en la descarga `IDH,n,10,motivo`, `IDB,b,datos,checksum` (8 muestras; por muestra 5 canales × 2 letras con las diferencias de pwm_l, pwm_r, enc_l, enc_r y yaw en centésimas de grado) y `IDE,bloques`. A 9600 baudios se descargan unas 85 muestras por segundo (una prueba de 5 s tarda ~6 s). Errores: `IDX,mensaje`. La GUI tiene una copia exacta del generador (`control_gui/ident.py`) y una prueba compara las dos.
+Respuestas: `IDS,total_ms`, `IDF,n,motivo` (0 completa, 1 paro, 2 obstáculo, 3 falla), y en la descarga `IDH,n,10,motivo`, `IDB,b,datos,checksum` (6 muestras; por muestra 6 canales × 2 letras: diferencias de pwm_l, pwm_r, enc_l, enc_r y yaw en centésimas de grado, y el giro del gyro sin bias como valor absoluto en cuartos de °/s) y `IDE,bloques`. A 9600 baudios se descargan unas 70 muestras por segundo (una prueba de 5 s tarda ~7 s). Errores: `IDX,mensaje`. La GUI tiene una copia exacta del generador (`control_gui/ident.py`) y una prueba compara las dos.

@@ -420,6 +420,12 @@ class MainWindow(QMainWindow):
         ml.addLayout(row(self.rec_btn,
                          button("Rutina", "play", "Reproduce la rutina seleccionada en la pestaña Rutinas (F5)",
                                 slot=lambda: self.routines_tab.play(), ico="play")))
+        self.hold_chk = QCheckBox("Ir recto con el giroscopio")
+        self.hold_chk.setToolTip("Si solo avanzas (sin girar), la STM32 fija el rumbo y lo corrige con el "
+                                 "yaw del IMU. También en Automático y en las rutinas. Parámetros hh_*.")
+        self.hold_chk.setChecked(self.params_tab.value("hh_on", 1) > 0.5)
+        self.hold_chk.toggled.connect(self._set_heading_hold)
+        ml.addWidget(self.hold_chk)
         ml.addWidget(muted(f"W A S D o flechas · Espacio = paro · {key_label('Ctrl+R')} = grabar"))
         self.mode_pages.append(m)
         lay.addWidget(m)
@@ -651,6 +657,12 @@ class MainWindow(QMainWindow):
             self.note.set(f"{b('En vivo')} · modo {mode}", "ok")
 
     # ================================================================ ctx para las pestañas
+    def _set_heading_hold(self, on: bool) -> None:
+        self.params_tab.set_value("hh_on", 1 if on else 0)
+        self.params_tab._save()
+        self.send_cmd(f"K,hh_on,{1 if on else 0}\n")
+        self.log("sys", "Ir recto con el giroscopio: " + ("activado" if on else "apagado"))
+
     def is_connected(self) -> bool:
         return bool(self.link and self.link.connected)
 
@@ -1351,7 +1363,8 @@ class MainWindow(QMainWindow):
             elif not self.is_demo():
                 # la calibración de la brújula y la geometría viven en la PC: siempre se mandan
                 self.send_paced([f"K,{n},{v:g}\n" for n, v, _ in self.params_tab.params()
-                                 if n.startswith("mag_") or n in ("cpr_l", "cpr_r", "wheel_mm", "track_mm")])
+                                 if n.startswith(("mag_", "hh_"))
+                                 or n in ("cpr_l", "cpr_r", "wheel_mm", "track_mm")])
             if self.params_tab.log_chk.isChecked():
                 base = self.logger.start()
                 self.log("sys", f"Guardando sesión en {base}_*.csv")

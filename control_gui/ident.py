@@ -10,10 +10,12 @@ el PWM y los encoders en RAM y luego la GUI la descarga. Este módulo tiene:
 - ``to_rows`` / ``save``: calcula velocidades y escribe el CSV.
 
 Protocolo (PC → STM32):
-    I,S,1,u0,x,pre_ms,hold_ms,post_ms,obst                     escalón
-    I,S,2,u0,lo,hi,pre_ms,bit_ms,orden,periodos,binaria,semilla,post_ms,obst   PRBS
-    I,S,3,base,d1,d2,pre_ms,rampa_ms,dwell_ms,hold_ms,post_ms,dir,obst          fishhook
-    I,S,4,base,amp,periodo_ms,gap_ms,pre_ms,post_ms,dir,obst                    doble carril
+    I,S,1,u0,x,pre_ms,hold_ms,post_ms,obst,pi                  escalón
+    I,S,2,u0,lo,hi,pre_ms,bit_ms,orden,periodos,binaria,semilla,post_ms,obst,pi   PRBS
+    I,S,3,base,d1,d2,pre_ms,rampa_ms,dwell_ms,hold_ms,post_ms,dir,obst,pi       fishhook
+    I,S,4,base,amp,periodo_ms,gap_ms,pre_ms,post_ms,dir,obst,pi                 doble carril
+    pi = 1: los valores son % de vmax_mm y van como referencia de velocidad al PI de cada
+    rueda (lazo cerrado); pi = 0: son % de PWM directo (lazo abierto).
     I,A   aborta          I,D   descarga todo       I,D,b   reenvía el bloque b
     I,Q   estado
 STM32 → PC:
@@ -21,9 +23,10 @@ STM32 → PC:
     IDF,n,motivo                          terminó (0 ok, 1 paro, 2 obstáculo, 3 falla)
     IDQ,estado,n                          0 sin datos, 1 corriendo, 2 datos listos
     IDH,n,dt_ms,motivo                    inicio de la descarga
-    IDB,b,datos,cs                        bloque b: 8 muestras × 5 canales × 2 letras con las
+    IDB,b,datos,cs                        bloque b: 6 muestras × 6 canales × 2 letras con las
                                           diferencias de pwm_l, pwm_r (−999…999), enc_l, enc_r
-                                          y yaw (centésimas de grado)
+                                          y yaw (centésimas de grado), y el giro del gyro sin
+                                          bias (absoluto, cuartos de °/s)
     IDE,bloques                           fin de la descarga
     IDX,mensaje                           error (configuración inválida, sin datos…)
 """
@@ -39,8 +42,9 @@ from pathlib import Path
 import numpy as np
 
 TICK_MS = 10
-BLOCK = 8
-CHANNELS = 5
+BLOCK = 6
+CHANNELS = 6
+ABS_CH = 5            # el giro del gyro va absoluto, no como diferencia
 MAX_SAMPLES = 4000          # igual que IDENT_MAX en main.c (40 s)
 PWM_MAX = 999
 B64 = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
@@ -76,6 +80,7 @@ class IdentConfig:
     period_ms: int = 1500
     gap_ms: int = 1000
     direction: int = 1
+    closed: bool = False        # con el PI de ruedas: % de vmax_mm en vez de % de PWM
 
     def fishhook_times(self) -> list[int]:
         d1 = self.d1 if self.d1 > 0 else 1.0
@@ -145,18 +150,22 @@ class IdentConfig:
 
     def command(self) -> str:
         ob = 1 if self.stop_on_obstacle else 0
+        pi = 1 if self.closed else 0
         if self.type == STEP:
-            return (f"I,S,1,{self.u0:g},{self.x:g},{self.pre_ms},{self.hold_ms},{self.post_ms},{ob}\n")
+            return (f"I,S,1,{self.u0:g},{self.x:g},{self.pre_ms},{self.hold_ms},{self.post_ms},{ob},{pi}\n")
         if self.type == FISHHOOK:
             return (f"I,S,3,{self.base:g},{self.d1:g},{self.d2:g},{self.pre_ms},{self.ramp_ms},"
-                    f"{self.dwell_ms},{self.hold_ms},{self.post_ms},{self.direction},{ob}\n")
+                    f"{self.dwell_ms},{self.hold_ms},{self.post_ms},{self.direction},{ob},{pi}\n")
         if self.type == DLC:
             return (f"I,S,4,{self.base:g},{self.amp:g},{self.period_ms},{self.gap_ms},{self.pre_ms},"
-                    f"{self.post_ms},{self.direction},{ob}\n")
+                    f"{self.post_ms},{self.direction},{ob},{pi}\n")
         return (f"I,S,2,{self.u0:g},{self.lo:g},{self.hi:g},{self.pre_ms},{self.bit_ms},{self.order},"
-                f"{self.periods},{1 if self.binary else 0},{self.seed},{self.post_ms},{ob}\n")
+                f"{self.periods},{1 if self.binary else 0},{self.seed},{self.post_ms},{ob},{pi}\n")
 
     def describe(self) -> str:
+        return self._describe() + (" · con PI de ruedas (% de vmax_mm)" if self.closed else " · lazo abierto (% de PWM)")
+
+    def _describe(self) -> str:
         side = "izquierda" if self.direction > 0 else "derecha"
         if self.type == FISHHOOK:
             return (f"Fishhook a {self.base:g} %: giro {self.d1:g} % ({side} primero) → −{self.d2:g} %, "
@@ -303,7 +312,8 @@ def encode(samples, prev=None) -> tuple[str, int]:
     out = []
     for smp in samples:
         for j in range(CHANNELS):
-            u = max(-2048, min(2047, int(smp[j]) - p[j])) + 2048
+            d = int(smp[j]) if j == ABS_CH else int(smp[j]) - p[j]
+            u = max(-2048, min(2047, d)) + 2048
             p[j] = int(smp[j])
             out.append(B64[(u >> 6) & 63] + B64[u & 63])
     s = "".join(out)
@@ -361,7 +371,7 @@ class Download:
                     d[k] = v
         c = np.cumsum(d, axis=0)
         t = np.arange(n) * self.dt_ms / 1000.0
-        return t, c[:, 0], c[:, 1], c[:, 2], c[:, 3], c[:, 4] / 100.0
+        return t, c[:, 0], c[:, 1], c[:, 2], c[:, 3], c[:, 4] / 100.0, d[:, ABS_CH] * 0.25
 
 
 def speeds(enc: np.ndarray, mm_per_tick: float, dt: float) -> np.ndarray:
@@ -383,14 +393,24 @@ def mm_per_tick(cpr: float, wheel_mm: float) -> float:
 
 HEADER = ["rep", "t_s", "pwm_l_pct", "pwm_r_pct", "enc_l", "enc_r",
           "vel_l_mm_s", "vel_r_mm_s", "v_long_mm_s",
-          "yaw_deg", "yaw_rate_dps", "yaw_rate_enc_dps", "x_mm", "y_mm"]
+          "yaw_deg", "yaw_rate_dps", "yaw_rate_enc_dps", "x_mm", "y_mm",
+          "gyro_z_dps", "ref_l_mm_s", "ref_r_mm_s"]
 
 
-def to_rows(rep: int, d: Download, mm_l: float, mm_r: float, track_mm: float = 197.1) -> list[list]:
+def to_rows(rep: int, d: Download, mm_l: float, mm_r: float, track_mm: float = 197.1,
+            cfg: IdentConfig | None = None, vmax_mm: float = 600.0) -> list[list]:
     """Una fila por muestra. yaw_rate_dps sale del yaw del IMU (giroscopio + brújula);
     yaw_rate_enc_dps de la diferencia de las ruedas (si no coinciden, el robot patina);
     x_mm, y_mm: trayectoria estimada con v_long y el yaw del IMU (empieza en 0,0 hacia +x)."""
-    t, pl, pr, el, er, yaw = d.arrays()
+    t, pl, pr, el, er, yaw, gz = d.arrays()
+    ref_l = ref_r = None
+    if cfg is not None and cfg.closed:                    # la referencia es la entrada: se regenera
+        ul, ur = generate(cfg)
+        ref_l = np.zeros(len(t))
+        ref_r = np.zeros(len(t))
+        m = min(len(t), len(ul))
+        ref_l[:m] = ul[:m] * vmax_mm / 100
+        ref_r[:m] = ur[:m] * vmax_mm / 100
     dt = d.dt_ms / 1000.0
     vl = speeds(el, mm_l, dt)
     vr = speeds(er, mm_r, dt)
@@ -406,7 +426,9 @@ def to_rows(rep: int, d: Download, mm_l: float, mm_r: float, track_mm: float = 1
                      round(float(pr[k]) * 100 / PWM_MAX, 2), int(el[k]), int(er[k]),
                      round(float(vl[k]), 2), round(float(vr[k]), 2), round(float(v[k]), 2),
                      round(float(yaw[k]), 2), round(float(yr[k]), 2), round(float(yr_enc[k]), 2),
-                     round(float(x[k]), 1), round(float(y[k]), 1)])
+                     round(float(x[k]), 1), round(float(y[k]), 1), round(float(gz[k]), 2),
+                     "" if ref_l is None else round(float(ref_l[k]), 1),
+                     "" if ref_r is None else round(float(ref_r[k]), 1)])
     return rows
 
 
@@ -432,13 +454,16 @@ def write_info(folder: Path, cfg: IdentConfig, params: dict, reps: list[dict]) -
         f"Comando: {cfg.command().strip()}",
         f"Duración: {cfg.total_ms() / 1000:.2f} s · muestreo {TICK_MS} ms",
         f"Encoders: cpr_l={params.get('cpr_l')} cpr_r={params.get('cpr_r')} "
-        f"wheel_mm={params.get('wheel_mm')} (×4 cuentas por pulso)",
+        f"wheel_mm={params.get('wheel_mm')} (×4 cuentas por pulso) · track_mm={params.get('track_mm')} "
+        f"· vmax_mm={params.get('vmax_mm')}",
         "",
         "Columnas: rep, t_s, pwm_l_pct, pwm_r_pct (PWM aplicado, %), enc_l, enc_r (cuentas desde",
         "el inicio de la repetición), vel_l_mm_s, vel_r_mm_s (diferencia centrada de ±10 ms),",
         "v_long_mm_s = (vel_l + vel_r) / 2, yaw_deg (IMU, + = izquierda), yaw_rate_dps (del IMU),",
         "yaw_rate_enc_dps (de las ruedas: (vel_r − vel_l) / vía), x_mm, y_mm (trayectoria estimada).",
         "Si yaw_rate_dps y yaw_rate_enc_dps no coinciden, las ruedas patinan.",
+        "gyro_z_dps: giro crudo del giroscopio sin bias (más limpio que derivar el yaw).",
+        "ref_l_mm_s, ref_r_mm_s: referencia de velocidad de cada rueda (solo con PI de ruedas).",
         "",
         "Repeticiones:",
     ]
@@ -446,5 +471,6 @@ def write_info(folder: Path, cfg: IdentConfig, params: dict, reps: list[dict]) -
         lines.append(f"  {r['rep']:>2}: {r['n']} muestras, {END_REASON.get(r['reason'], r['reason'])}, "
                      f"{r['file']}")
     lines += ["", "MATLAB:", "  T = readtable('todas.csv'); r1 = T(T.rep == 1, :);",
-              "  data = iddata(r1.vel_l_mm_s, r1.pwm_l_pct, 0.01);"]
+              "  data = iddata(r1.vel_l_mm_s, r1.pwm_l_pct, 0.01);"
+              if not cfg.closed else "  data = iddata(r1.gyro_z_dps, (r1.ref_r_mm_s - r1.ref_l_mm_s)/2, 0.01);"]
     (folder / "info.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")

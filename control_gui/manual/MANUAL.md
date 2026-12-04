@@ -94,6 +94,8 @@ Escribe la **referencia r** y pulsa **Enviar** (o Enter). *r = 0*, *Invertir* y 
 
 ![](img/panel_manual.png)
 
+**Ir recto con el giroscopio** (casilla bajo la cruceta, encendida por defecto): si solo avanzas o retrocedes sin girar, la STM32 fija el rumbo en cuanto el robot deja de girar y lo corrige con el yaw del IMU (lazo PI externo, parámetros `hh_kp`, `hh_ki`, `hh_wg`). Al girar con A/D el control es tuyo; al soltar, fija el rumbo nuevo. Funciona igual en Automático y en las rutinas (los tramos sin giro van rectos aunque el terreno empuje). Si el rumbo se aleja más de 30°, lo suelta y avisa: casi siempre es `yaw_sign` al revés (gira el robot a la izquierda con la mano: el yaw debe **subir**).
+
 | Tecla | Acción |
 |---|---|
 | **W** o **↑** | Adelante |
@@ -248,10 +250,12 @@ Pruebas para identificar la planta **PWM → velocidad de rueda**. Las corre la 
 - La gráfica de respuesta compara el giro medido por el **IMU** (°/s) contra el que dicen las **ruedas** ((v_der − v_izq) / vía). Si el de las ruedas es mayor, las ruedas patinan. A la derecha se dibuja la trayectoria estimada (x, y).
 - Si avance + δ pasa de 100 %, la rueda exterior se recorta (aparece un aviso).
 
+**Con el PI de cada rueda**: los % pasan a ser **% de `vmax_mm`** y van como referencia de velocidad al PI de cada rueda (lazo cerrado). Sirve para identificar lo que ve el lazo externo (giro sobre el lazo de ruedas). El CSV trae además `ref_l_mm_s` y `ref_r_mm_s`. En todas las pruebas se guarda `gyro_z_dps`: el giro del giroscopio sin bias, más limpio que derivar el yaw.
+
 **Repeticiones**: corre la misma prueba N veces. Con *Pausar entre repeticiones* espera a que regreses el robot y pulses **Continuar**; si no, espera el descanso y sigue sola. *Detener si hay obstáculo enfrente* corta la prueba si algo queda a menos de `d_stop` (los datos hasta ahí sí se guardan).
 
 **Archivos** (en `Documentos/Beatrix/identificacion/<fecha>_<prueba>/`):
-- `repNN.csv` por repetición y `todas.csv` con todas, columnas `rep, t_s, pwm_l_pct, pwm_r_pct, enc_l, enc_r, vel_l_mm_s, vel_r_mm_s, v_long_mm_s, yaw_deg, yaw_rate_dps, yaw_rate_enc_dps, x_mm, y_mm` (yaw del IMU; + = izquierda).
+- `repNN.csv` por repetición y `todas.csv` con todas, columnas `rep, t_s, pwm_l_pct, pwm_r_pct, enc_l, enc_r, vel_l_mm_s, vel_r_mm_s, v_long_mm_s, yaw_deg, yaw_rate_dps, yaw_rate_enc_dps, x_mm, y_mm` (yaw del IMU; + = izquierda), `gyro_z_dps`, `ref_l_mm_s`, `ref_r_mm_s`.
 - `info.txt` con la configuración, el comando exacto y cómo cargarlo en MATLAB.
 - Las velocidades salen de los encoders por diferencia centrada (±10 ms) con `cpr_l`, `cpr_r` y `wheel_mm` de Parámetros; `v_long_mm_s` es el promedio de las dos.
 

@@ -110,6 +110,45 @@ float Heading_Update(Heading_t *h, float gz_dps, float sgn, uint8_t still_hint,
     return h->yaw;
 }
 
+float HeadingHold_Step(HeadingHold_t *s, uint8_t on, float v, float w, float yaw_deg,
+                       float rate_dps, float kp, float ki, float wg, float dt, uint8_t *warn)
+{
+    if (warn) *warn = 0;
+    if (!on || isnan(yaw_deg) || fabsf(v) < 0.02f || fabsf(w) > 0.02f) {
+        s->latched = 0;
+        s->wait = 0;
+        s->integ = 0.f;
+        return w;
+    }
+    if (!s->latched) {
+        /* espera a que deje de girar (o 0.4 s) para no regresarlo al rumbo de antes */
+        if (fabsf(rate_dps) > 15.f && s->wait < 40u) { s->wait++; return w; }
+        s->ref = yaw_deg;
+        s->latched = 1;
+        s->integ = 0.f;
+    }
+    const float e_deg = s->ref - yaw_deg;
+    if (fabsf(e_deg) > 30.f) {
+        s->latched = 0;
+        s->wait = 0;
+        s->integ = 0.f;
+        if (warn) *warn = 1;
+        return w;
+    }
+    const float e = e_deg * 0.01745329f;
+    const float g = 1.f / (wg > 0.1f ? wg : 0.1f);
+    const float p = kp * e * g;
+    float in = s->integ + ki * e * g * dt;
+    /* anti-windup: la integral sola no pasa del límite */
+    if (in > 0.35f) in = 0.35f;
+    if (in < -0.35f) in = -0.35f;
+    s->integ = in;
+    float c = p + in;
+    if (c > 0.35f) c = 0.35f;
+    if (c < -0.35f) c = -0.35f;
+    return w + c;
+}
+
 void Heading_CalStart(Heading_t *h)
 {
     h->cal_on = 1;

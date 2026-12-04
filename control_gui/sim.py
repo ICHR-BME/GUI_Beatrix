@@ -363,9 +363,12 @@ class DemoPlant:
                                      direction=-1 if a[7] < 0 else 1)
             else:
                 return "IDX,I,S: faltan valores"
+            npar = {ID.STEP: 7, ID.PRBS: 12, ID.FISHHOOK: 11, ID.DLC: 9}[cfg.type]
+            cfg.closed = len(a) > npar and a[npar] > 0.5
             err = cfg.check()
             if err:
                 return "IDX," + err
+            self.id_closed = cfg.closed
             ul, ur = ID.generate(cfg)
             self.id_u = list(zip(ul.tolist(), ur.tolist()))
             self.id_log, self.id_state, self.id_acc = [], 1, 0.0
@@ -408,8 +411,6 @@ class DemoPlant:
             if k >= len(self.id_u):
                 self._ident_finish(0)
                 return
-            raw_l = int(ID.pct_to_raw(self.id_u[k][0]))
-            raw_r = int(ID.pct_to_raw(self.id_u[k][1]))
             h = ID.TICK_MS / 1000
 
             def target(p, gain):                         # zona muerta de 12 %, 650 mm/s a tope
@@ -417,14 +418,25 @@ class DemoPlant:
                 if abs(pct) < 12:
                     return 0.0
                 return math.copysign((abs(pct) - 12) / 88 * gain, pct)
-            self.id_vl += h * (target(raw_l, 650) - self.id_vl) / 0.12
-            self.id_vr += h * (target(raw_r, 620) - self.id_vr) / 0.14
+            if getattr(self, "id_closed", False):        # con PI: sigue la referencia más rápido
+                rl, rr = self.id_u[k][0] * 6.0, self.id_u[k][1] * 6.0
+                self.id_vl += h * (rl - self.id_vl) / 0.08
+                self.id_vr += h * (rr - self.id_vr) / 0.08
+                raw_l = int(max(-999, min(999, round((abs(rl) / 650 * 88 + 12) * 9.99 * (1 if rl >= 0 else -1))))) if rl else 0
+                raw_r = int(max(-999, min(999, round((abs(rr) / 620 * 88 + 12) * 9.99 * (1 if rr >= 0 else -1))))) if rr else 0
+            else:
+                raw_l = int(ID.pct_to_raw(self.id_u[k][0]))
+                raw_r = int(ID.pct_to_raw(self.id_u[k][1]))
+                self.id_vl += h * (target(raw_l, 650) - self.id_vl) / 0.12
+                self.id_vr += h * (target(raw_r, 620) - self.id_vr) / 0.14
             mm = ID.mm_per_tick(493.8, 102)
             self.id_el += self.id_vl * h / mm + random.gauss(0, 0.3)
             self.id_er += self.id_vr * h / mm + random.gauss(0, 0.3)
             # las ruedas traseras patinan: el robot gira ~70 % de lo que dicen los encoders
-            self.id_yaw += math.degrees(0.7 * (self.id_vr - self.id_vl) / 197.1 * h) + random.gauss(0, 0.02)
-            self.id_log.append((raw_l, raw_r, int(self.id_el), int(self.id_er), int(round(self.id_yaw * 100))))
+            rate = math.degrees(0.6 * (self.id_vr - self.id_vl) / 197.1)
+            self.id_yaw += rate * h + random.gauss(0, 0.02)
+            gz = max(-2047, min(2047, round((rate + random.gauss(0, 1.5)) * 4)))
+            self.id_log.append((raw_l, raw_r, int(self.id_el), int(self.id_er), int(round(self.id_yaw * 100)), gz))
 
     def step(self, dt: float) -> tuple[float, float, float]:
         self.t += dt

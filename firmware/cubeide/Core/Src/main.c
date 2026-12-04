@@ -220,6 +220,31 @@ static float pi_step(SpeedPI *pi, float error, float dt)
 }
 
 /* Mezcla diferencial: v avance, w giro (w > 0 = izquierda), ambos en [−1, 1]. */
+/* ------------------------------------------------------------------ mantener rumbo
+ * Lazo externo con el yaw del IMU: si se pide avanzar sin girar (|w| ≈ 0), fija el rumbo
+ * en cuanto el robot deja de girar y corrige con w = hh_kp·error / hh_wg.
+ *   hh_kp: rapidez de corrección (1/s, ~ frecuencia de cruce del lazo)
+ *   hh_wg: ganancia de la planta, rad/s de giro real por unidad de w (fishhook: ≈ 3.8)
+ * Funciona igual en lazo abierto o con el PI de ruedas (w es la misma fracción). */
+static HeadingHold_t hh;
+
+static float heading_hold(float v, float w)
+{
+    uint8_t warn = 0;
+    const uint8_t on = CtrlLink_Param("hh_on", 1.f) > 0.5f && imu_ok;
+    const float out = HeadingHold_Step(&hh, on, v, w, yaw_deg, mpu.gz - hdg.bias,
+                                       CtrlLink_Param("hh_kp", 2.f), CtrlLink_Param("hh_ki", 1.f),
+                                       CtrlLink_Param("hh_wg", 3.8f), TS_MS / 1000.f, &warn);
+    if (warn) {
+        static uint32_t last = 0;
+        if (HAL_GetTick() - last > 5000u) {
+            last = HAL_GetTick();
+            CtrlLink_Print("ERR ir recto: el rumbo se alejo 30 grados. Revisa yaw_sign");
+        }
+    }
+    return out;
+}
+
 static void drive_vw(float v, float w)
 {
     float l = v - w, r = v + w;
@@ -442,11 +467,16 @@ static void send_mag(void)
  * La STM32 genera la entrada (ident.c), la aplica a las dos ruedas en lazo abierto y guarda
  * cada tick el PWM aplicado y los encoders. Luego la GUI la descarga con «I,D». */
 #define IDENT_MAX 4000u                                  /* 40 s a 100 Hz, 80 KB de RAM */
-typedef struct { int32_t v[IDENT_CH]; } IdSample;      /* pwm_l, pwm_r, enc_l, enc_r, yaw (0.01°) */
+typedef struct {
+    int16_t pl, pr;                                       /* PWM aplicado (−999…999)       */
+    int32_t el, er;                                       /* encoders desde el inicio      */
+    int32_t yaw;                                          /* yaw del IMU, centésimas de °  */
+    int16_t gz;                                           /* giro del gyro sin bias, 0.25 °/s */
+} IdSample;
 static IdSample  id_log[IDENT_MAX];
 static Ident_t   id_gen;
 static uint8_t   id_state = 0;                           /* 0 sin datos, 1 corriendo, 2 datos */
-static uint8_t   id_reason = 0, id_obst = 1;
+static uint8_t   id_reason = 0, id_obst = 1, id_closed = 0;
 static uint32_t  id_n = 0, id_total = 0;
 static int32_t   id_base_l = 0, id_base_r = 0, id_base_yaw = 0;
 /* descarga */
@@ -470,14 +500,23 @@ static void id_step(void)                                /* cada tick mientras c
     if (id_obst && front_blocked()) { id_finish(2); return; }
     float ul, ur;
     Ident_Next(&id_gen, &ul, &ur);
-    id_raw = 1;
-    motor_out((float)lroundf(ul * PWM_MAX / 100.f), (float)lroundf(ur * PWM_MAX / 100.f));
+    if (id_closed) {                                      /* entrada = velocidad de rueda (% de vmax) */
+        const float vmax = CtrlLink_Param("vmax_mm", 600.f);
+        use_pi = 1;
+        tgt_l = ul * vmax / 100.f;
+        tgt_r = ur * vmax / 100.f;
+    } else {
+        id_raw = 1;
+        motor_out((float)lroundf(ul * PWM_MAX / 100.f), (float)lroundf(ur * PWM_MAX / 100.f));
+    }
     IdSample *sm = &id_log[id_n];
-    sm->v[0] = (int32_t)pwm_l;
-    sm->v[1] = (int32_t)pwm_r;
-    sm->v[2] = enc_l - id_base_l;
-    sm->v[3] = enc_r - id_base_r;
-    sm->v[4] = isnan(yaw_deg) ? 0 : (int32_t)lroundf(yaw_deg * 100.f) - id_base_yaw;
+    sm->pl = (int16_t)pwm_l;
+    sm->pr = (int16_t)pwm_r;
+    sm->el = enc_l - id_base_l;
+    sm->er = enc_r - id_base_r;
+    sm->yaw = isnan(yaw_deg) ? 0 : (int32_t)lroundf(yaw_deg * 100.f) - id_base_yaw;
+    const float gz = imu_ok ? CtrlLink_Param("yaw_sign", 1.f) * (mpu.gz - hdg.bias) : 0.f;
+    sm->gz = (int16_t)lroundf(fmaxf(-2047.f, fminf(2047.f, gz * 4.f)));   /* 0.25 °/s */
     if (++id_n >= id_total || id_n >= IDENT_MAX) id_finish(0);
 }
 
@@ -511,10 +550,15 @@ static void id_dump_poll(void)
         const uint32_t k0 = id_blk * IDENT_BLOCK;
         uint32_t cnt = id_n - k0;
         if (cnt > IDENT_BLOCK) cnt = IDENT_BLOCK;
-        static const int32_t zero[IDENT_CH] = {0};
-        const int32_t *prev = k0 ? id_log[k0 - 1].v : zero;
+        int32_t rows[IDENT_BLOCK + 1][IDENT_CH];
+        for (uint32_t j = 0; j <= cnt; j++) {             /* fila 0 = muestra anterior */
+            int32_t *q = rows[j];
+            if (j == 0 && k0 == 0) { for (uint32_t c = 0; c < IDENT_CH; c++) q[c] = 0; continue; }
+            const IdSample *sm = &id_log[k0 + j - 1u];
+            q[0] = sm->pl; q[1] = sm->pr; q[2] = sm->el; q[3] = sm->er; q[4] = sm->yaw; q[5] = sm->gz;
+        }
         char enc[2 * IDENT_CH * IDENT_BLOCK + 1];
-        const uint8_t cs = Ident_Encode((const int32_t (*)[IDENT_CH])&id_log[k0].v, cnt, prev, enc);
+        const uint8_t cs = Ident_Encode((const int32_t (*)[IDENT_CH])rows[1], cnt, rows[0], enc);
         snprintf(b, sizeof b, "IDB,%lu,%s,%02X", (unsigned long)id_blk, enc, cs);
         CtrlLink_Print(b);
         id_blk++;
@@ -546,23 +590,27 @@ void CtrlLink_OnCommand(const char *line)
             c.u0 = a[1]; c.x = a[2];
             c.pre_ms = (uint32_t)a[3]; c.hold_ms = (uint32_t)a[4]; c.post_ms = (uint32_t)a[5];
             id_obst = a[6] > 0.5f;
+            id_closed = na >= 8 && a[7] > 0.5f;
         } else if (c.type == IDENT_PRBS && na >= 12) {
             c.u0 = a[1]; c.lo = a[2]; c.hi = a[3];
             c.pre_ms = (uint32_t)a[4]; c.bit_ms = (uint32_t)a[5];
             c.order = (uint8_t)a[6]; c.periods = (uint8_t)a[7]; c.binary = a[8] > 0.5f;
             c.seed = (uint32_t)a[9]; c.post_ms = (uint32_t)a[10];
             id_obst = a[11] > 0.5f;
+            id_closed = na >= 13 && a[12] > 0.5f;
         } else if (c.type == IDENT_FISHHOOK && na >= 11) {
             c.base = a[1]; c.d1 = a[2]; c.d2 = a[3];
             c.pre_ms = (uint32_t)a[4]; c.ramp_ms = (uint32_t)a[5]; c.dwell_ms = (uint32_t)a[6];
             c.hold_ms = (uint32_t)a[7]; c.post_ms = (uint32_t)a[8];
             c.dir = a[9] < 0.f ? -1 : 1;
             id_obst = a[10] > 0.5f;
+            id_closed = na >= 12 && a[11] > 0.5f;
         } else if (c.type == IDENT_DLC && na >= 9) {
             c.base = a[1]; c.amp = a[2]; c.period_ms = (uint32_t)a[3]; c.gap_ms = (uint32_t)a[4];
             c.pre_ms = (uint32_t)a[5]; c.post_ms = (uint32_t)a[6];
             c.dir = a[7] < 0.f ? -1 : 1;
             id_obst = a[8] > 0.5f;
+            id_closed = na >= 10 && a[9] > 0.5f;
         } else {
             CtrlLink_Print("IDX,I,S: faltan valores");
             return;
@@ -578,6 +626,7 @@ void CtrlLink_OnCommand(const char *line)
         motors_stop();
         fault = 0;
         Ident_Init(&id_gen, &c);
+        pi_l.integral = pi_r.integral = 0.f;
         id_total = Ident_TotalMs(&c) / IDENT_TICK_MS;
         id_n = 0;
         id_dump = 0;
@@ -741,9 +790,10 @@ static void control_step(uint32_t k)
         CtrlLink_RoutineUpdate(0, &v, &w);                /* espera sin avanzar el tiempo */
         drive_vw(0.f, 0.f);
     } else if (CtrlLink_RoutineUpdate(TS_MS, &v, &w)) {
-        drive_vw(v, w);
+        drive_vw(v, heading_hold(v, w));
     } else if (ctrl.mode == CTRL_MODE_MANUAL) {
-        drive_vw(CtrlLink_ManualV(), CtrlLink_ManualW()); /* watchdog de 500 ms */
+        v = CtrlLink_ManualV();                           /* watchdog de 500 ms */
+        drive_vw(v, heading_hold(v, CtrlLink_ManualW()));
     } else if (ctrl.mode == CTRL_MODE_AVOID) {
         avoid_step(&v, &w);
         drive_vw(v, w);
@@ -762,7 +812,10 @@ static void control_step(uint32_t k)
         }
         auto_pi = 1;
         use_pi = 1;
-        tgt_l = tgt_r = ref;
+        const float vmax = CtrlLink_Param("vmax_mm", 600.f);
+        const float c = heading_hold(ref / (vmax > 1.f ? vmax : 1.f), 0.f) * vmax;
+        tgt_l = ref - c;
+        tgt_r = ref + c;
     }
 
     /* velocidades y PI a 20 Hz */
@@ -772,7 +825,7 @@ static void control_step(uint32_t k)
         pi_l.ki = CtrlLink_Param("ki_l", 1.4436f);
         pi_r.kp = CtrlLink_Param("kp_r", 0.3267f);
         pi_r.ki = CtrlLink_Param("ki_r", 1.4402f);
-        if (!fault && use_pi && id_state != 1) {
+        if (!fault && use_pi && (id_state != 1 || id_closed)) {
             const float dt = (float)(SPEED_TICKS * TS_MS) / 1000.f;
             if (tgt_l == 0.f && tgt_r == 0.f) {
                 motors_stop();

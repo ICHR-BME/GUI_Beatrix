@@ -33,6 +33,11 @@ DEFAULT_PARAMS = [
     ["v_evasion", 0.5, "Evasión: velocidad de crucero (0–1)"],
     ["r_safe", 1, "Rutina en la STM32: esperar si hay obstáculo enfrente (1 = sí, 0 = no)"],
     ["pwm_ramp", 4, "Rampa del PWM (× 100 % por segundo; 4 = de 0 a tope en 0.25 s, 0 = sin rampa)"],
+    # ir recto: lazo externo de rumbo con el yaw del IMU
+    ["hh_on", 1, "Ir recto con el giroscopio cuando solo se avanza (1 = sí, 0 = no)"],
+    ["hh_kp", 2.0, "Ir recto: rapidez de corrección del rumbo (1/s; ~ cruce del lazo)"],
+    ["hh_ki", 1.0, "Ir recto: parte integral (1/s²); quita el error que deja una deriva constante"],
+    ["hh_wg", 3.8, "Ir recto: giro real por unidad de w (rad/s), de la prueba fishhook"],
     # odometría (firmware)
     ["cpr_l", 493.87, "Encoder izq.: pulsos por vuelta de rueda contando un flanco de A"],
     ["cpr_r", 493.69, "Encoder der.: pulsos por vuelta de rueda contando un flanco de A"],

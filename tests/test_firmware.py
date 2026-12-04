@@ -117,6 +117,12 @@ def test_heading_fusion(tmp_path):
     assert abs(r["cal_rx"] - 1800) < 30 and abs(r["cal_ry"] - 1650) < 30
     assert r["cal_turns"] > 1.5
     assert r["half_ok"] == 0                  # media vuelta no alcanza
+    # ir recto con la planta identificada y 8 °/s de deriva del terreno
+    assert abs(r["nohold_yaw"]) > 70                          # sin lazo se va 80°
+    assert r["hold_maxerr"] < 4.5 and r["hold_warn"] == 0     # con lazo se queda cerca de 0
+    assert r["hold_final"] < 0.5                              # y la integral quita el error fijo
+    assert r["hold_wrong_warn"] == 1                          # yaw_sign al revés: lo detecta y suelta
+    assert r["turn_passthrough"] == 1 and r["latched_ref"] == 25.0
 
 
 def _ident_exe(tmp_path):
@@ -180,11 +186,12 @@ def test_ident_encode_roundtrip(tmp_path):
     from control_gui import ident as I
     exe = _ident_exe(tmp_path)
     out = subprocess.run([str(exe), "enc"], capture_output=True, text=True, check=True).stdout.split()
-    v = [((k % 7) * 100 - 300, -((k % 7) * 100 - 300), k * k - 3 * k, -7 * k + (k % 5) * 40, k * 123 - 900)
-         for k in range(25)]
+    v = [((k % 7) * 100 - 300, -((k % 7) * 100 - 300), k * k - 3 * k, -7 * k + (k % 5) * 40, k * 123 - 900,
+          (k * 37) % 400 - 200) for k in range(25)]
     s, cs = I.encode(v)
     assert out[0] == s and int(out[1], 16) == cs
     d = I.decode(s)
     import itertools
     acc = list(itertools.accumulate(d, lambda a, b: tuple(x + y for x, y in zip(a, b))))
-    assert acc == v
+    assert [a[:5] for a in acc] == [x[:5] for x in v]           # diferencias
+    assert [r[5] for r in d] == [x[5] for x in v]               # el giro va absoluto

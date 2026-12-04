@@ -58,6 +58,15 @@ void  Heading_Reset(Heading_t *h);                 /* yaw = 0 y vuelve a tomar l
 float Heading_Update(Heading_t *h, float gz_dps, float sgn, uint8_t still_hint,
                      const float *m, const HeadingMagCfg_t *cfg, float dt);
 
+/* Ir recto: lazo externo de rumbo (PI). Si se avanza sin girar (|w| < 0.02), fija el rumbo
+ * cuando el robot deja de girar (|rate| < 15 °/s o 0.4 s) y devuelve
+ * w + (kp·e + ki·∫e)/wg, limitado a ±0.35 (e en rad). La parte integral quita el error que
+ * deja una deriva constante (terreno, una rueda más fuerte). Si el error pasa de 30° lo
+ * suelta y pone *warn = 1 (casi siempre yaw_sign al revés). dt en s. */
+typedef struct { float ref, integ; uint8_t latched, wait; } HeadingHold_t;
+float HeadingHold_Step(HeadingHold_t *s, uint8_t on, float v, float w, float yaw_deg,
+                       float rate_dps, float kp, float ki, float wg, float dt, uint8_t *warn);
+
 void  Heading_CalStart(Heading_t *h);
 HeadingCal_t Heading_CalFinish(Heading_t *h);
 

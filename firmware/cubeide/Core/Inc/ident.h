@@ -28,8 +28,9 @@
 #include <stdint.h>
 
 #define IDENT_TICK_MS   10u
-#define IDENT_BLOCK     8u           /* muestras por línea IDB */
-#define IDENT_CH        5u           /* canales: pwm_l, pwm_r, enc_l, enc_r, yaw (0.01°) */
+#define IDENT_BLOCK     6u           /* muestras por línea IDB */
+#define IDENT_CH        6u           /* canales: pwm_l, pwm_r, enc_l, enc_r, yaw (0.01°), gz (0.25 °/s) */
+#define IDENT_ABS_CH    5u           /* este canal va como valor absoluto (no diferencia) */
 
 enum { IDENT_STEP = 1, IDENT_PRBS = 2, IDENT_FISHHOOK = 3, IDENT_DLC = 4 };
 
@@ -72,7 +73,7 @@ void        Ident_Next(Ident_t *s, float *ul, float *ur);
 void        Ident_FishhookTimes(const IdentCfg_t *c, uint32_t t[5]);
 
 /* Codifica las diferencias de los IDENT_CH canales de `n` muestras (respecto a prev) en
- * 2 letras por canal. Devuelve el checksum (suma de los caracteres & 0xFF).
+ * 2 letras por canal (el canal IDENT_ABS_CH va como valor absoluto, ±2047). Devuelve el checksum (suma de los caracteres & 0xFF).
  * out lleva 2·IDENT_CH·n + 1 bytes. */
 uint8_t     Ident_Encode(const int32_t (*v)[IDENT_CH], uint32_t n, const int32_t *prev, char *out);
 

@@ -179,7 +179,7 @@ uint8_t Ident_Encode(const int32_t (*v)[IDENT_CH], uint32_t n, const int32_t *pr
     for (uint32_t j = 0; j < IDENT_CH; j++) p[j] = prev[j];
     for (uint32_t k = 0; k < n; k++) {
         for (uint32_t j = 0; j < IDENT_CH; j++) {
-            int32_t d = v[k][j] - p[j];
+            int32_t d = j == IDENT_ABS_CH ? v[k][j] : v[k][j] - p[j];
             p[j] = v[k][j];
             if (d > 2047) d = 2047;
             if (d < -2048) d = -2048;
