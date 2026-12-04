@@ -1303,6 +1303,14 @@ class MainWindow(QMainWindow):
         now = time.perf_counter()
         for pc_t, te in tel:
             self.robot_tab.on_telemetry(pc_t, te)
+            missing = not math.isfinite(te.yaw_deg) and not self.is_demo()
+            if missing != getattr(self, "_yaw_missing", False):
+                self._yaw_missing = missing
+                if missing:
+                    self.log("err", "La STM32 no manda yaw del IMU: «Ir recto» usa los encoders (menos preciso "
+                                    "si patina). El firmware reintenta la IMU cada 3 s.")
+                else:
+                    self.log("sys", "Yaw del IMU disponible: «Ir recto» usa el giroscopio.")
             x, y, th = self.robot_tab.pose()
             if self.recorder.active:
                 self.recorder.add_pose(now, x, y, th, te.enc_l, te.enc_r)

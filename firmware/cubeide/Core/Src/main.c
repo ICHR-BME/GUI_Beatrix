@@ -227,12 +227,28 @@ static float pi_step(SpeedPI *pi, float error, float dt)
  *   hh_wg: ganancia de la planta, rad/s de giro real por unidad de w (fishhook: ≈ 3.8)
  * Funciona igual en lazo abierto o con el PI de ruedas (w es la misma fracción). */
 static HeadingHold_t hh;
+static float mm_per_tick(uint8_t right);
 
 static float heading_hold(float v, float w)
 {
+    static uint8_t last_src = 0;
     uint8_t warn = 0;
-    const uint8_t on = CtrlLink_Param("hh_on", 1.f) > 0.5f && imu_ok;
-    const float out = HeadingHold_Step(&hh, on, v, w, yaw_deg, mpu.gz - hdg.bias,
+    const uint8_t on = CtrlLink_Param("hh_on", 1.f) > 0.5f;
+    /* fuente del rumbo: el IMU si está; si no, la diferencia de los encoders (patina más,
+     * pero mantiene el carro recto aunque una rueda sea más fuerte que la otra) */
+    const uint8_t src = (imu_ok && !isnan(yaw_deg)) ? 1u : 2u;
+    float yaw, rate;
+    if (src == 1u) {
+        yaw = yaw_deg;
+        rate = mpu.gz - hdg.bias;
+    } else {
+        const float track = CtrlLink_Param("track_mm", 197.1f);
+        yaw = ((float)enc_r * mm_per_tick(1) - (float)enc_l * mm_per_tick(0))
+              / (track > 1.f ? track : 1.f) * 57.29578f;
+        rate = (speed_r - speed_l) / (track > 1.f ? track : 1.f) * 57.29578f;
+    }
+    if (src != last_src) { hh.latched = 0; hh.wait = 0; hh.integ = 0.f; last_src = src; }
+    const float out = HeadingHold_Step(&hh, on, v, w, yaw, rate,
                                        CtrlLink_Param("hh_kp", 2.f), CtrlLink_Param("hh_ki", 1.f),
                                        CtrlLink_Param("hh_wg", 3.8f), TS_MS / 1000.f, &warn);
     if (warn) {
@@ -351,9 +367,40 @@ static void mag_cfg(HeadingMagCfg_t *c)
     c->dir  = CtrlLink_Param("mag_dir", 1.f) < 0.f ? -1 : 1;
 }
 
+/* Libera el bus I2C si un esclavo quedó con SDA abajo (ruido de motores, reinicio a medias):
+ * 9 pulsos de SCL y una condición de STOP, luego vuelve a iniciar el periférico. */
+static void i2c_recover(void)
+{
+    HAL_I2C_DeInit(&hi2c1);
+    GPIO_InitTypeDef g = {0};
+    g.Pin = GPIO_PIN_8 | GPIO_PIN_9;                      /* PB8 SCL, PB9 SDA */
+    g.Mode = GPIO_MODE_OUTPUT_OD;
+    g.Pull = GPIO_PULLUP;
+    g.Speed = GPIO_SPEED_FREQ_LOW;
+    HAL_GPIO_Init(GPIOB, &g);
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_9, GPIO_PIN_SET);
+    for (int i = 0; i < 9; i++) {
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_8, GPIO_PIN_RESET);
+        uint32_t t0 = __HAL_TIM_GET_COUNTER(&htim5);
+        while (__HAL_TIM_GET_COUNTER(&htim5) - t0 < 6u) { }
+        HAL_GPIO_WritePin(GPIOB, GPIO_PIN_8, GPIO_PIN_SET);
+        t0 = __HAL_TIM_GET_COUNTER(&htim5);
+        while (__HAL_TIM_GET_COUNTER(&htim5) - t0 < 6u) { }
+    }
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_9, GPIO_PIN_RESET);     /* STOP: SDA sube con SCL arriba */
+    uint32_t t0 = __HAL_TIM_GET_COUNTER(&htim5);
+    while (__HAL_TIM_GET_COUNTER(&htim5) - t0 < 6u) { }
+    HAL_GPIO_WritePin(GPIOB, GPIO_PIN_9, GPIO_PIN_SET);
+    MX_I2C1_Init();                                       /* vuelve a poner PB8/PB9 en I2C */
+}
+
 static void imu_init(void)
 {
     imu_ok = Mpu_Init(&hi2c1);
+    if (!imu_ok) {                                        /* bus colgado tras un reinicio a medias */
+        i2c_recover();
+        imu_ok = Mpu_Init(&hi2c1);
+    }
     mag_ok = Qmc_Init(&hi2c1);
     float bias = 0.f;
     if (imu_ok) {
@@ -418,7 +465,22 @@ static void imu_update(uint32_t k)
     static uint8_t fails = 0, mfails = 0;
     static int32_t pl = 0, pr = 0;
     static uint16_t still_ticks = 0;
-    if (!imu_ok) return;
+    static uint32_t retry_k = 0;
+    if (!imu_ok) {
+        /* reintenta cada 3 s: tras una caída de voltaje la IMU a veces no contesta al arrancar */
+        if (k - retry_k >= 300u) {
+            retry_k = k;
+            i2c_recover();
+            if (Mpu_Init(&hi2c1)) {
+                imu_ok = 1;
+                fails = 0;
+                if (isnan(yaw_deg)) yaw_deg = hdg.yaw;
+                if (!mag_ok) mag_ok = Qmc_Init(&hi2c1);
+                CtrlLink_Print("INFO IMU recuperada: ir recto vuelve a usar el giroscopio");
+            }
+        }
+        return;
+    }
     mag_cal_poll();
     if (enc_l == pl && enc_r == pr) { if (still_ticks < 1000) still_ticks++; }
     else still_ticks = 0;
@@ -442,7 +504,7 @@ static void imu_update(uint32_t k)
     } else if (++fails > 20) {
         imu_ok = 0;                                        /* se desconectó: deja de mandar yaw */
         yaw_deg = NAN;
-        CtrlLink_Print("ERR IMU sin respuesta: yaw desactivado");
+        CtrlLink_Print("ERR IMU sin respuesta: ir recto usa los encoders mientras reintento");
     }
 }
 
