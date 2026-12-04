@@ -123,6 +123,7 @@ static volatile uint32_t us_rise = 0;
 
 /* IMU + brújula */
 static uint8_t   imu_ok = 0;
+static uint16_t  imu_drops = 0, imu_recovers = 0;   /* para INFO: la pantalla solo dice cómo arrancó */
 static uint8_t   mag_ok = 0;
 static float     yaw_deg = NAN;
 static Heading_t hdg;
@@ -488,6 +489,7 @@ static void imu_update(uint32_t k)
             if (Mpu_Init(&hi2c1)) {
                 imu_ok = 1;
                 fails = 0;
+                if (imu_recovers < 65535u) imu_recovers++;
                 if (isnan(yaw_deg)) yaw_deg = hdg.yaw;
                 if (!mag_ok) mag_ok = Qmc_Init(&hi2c1);
                 CtrlLink_Print("INFO IMU recuperada: ir recto vuelve a usar el giroscopio");
@@ -517,6 +519,7 @@ static void imu_update(uint32_t k)
                                  m, &cfg, TS_MS / 1000.f);
     } else if (++fails > 20) {
         imu_ok = 0;                                        /* se desconectó: deja de mandar yaw */
+        if (imu_drops < 65535u) imu_drops++;
         yaw_deg = NAN;
         CtrlLink_Print("ERR IMU sin respuesta: ir recto usa los encoders mientras reintento");
     }
@@ -947,7 +950,7 @@ static void oled_splash(void)
     ssd1306_SetCursor(0, 24);
     ssd1306_WriteString("BT + USB 9600", Font_7x10, White);
     ssd1306_SetCursor(0, 38);
-    ssd1306_WriteString(imu_ok ? "IMU ok" : "IMU no", Font_7x10, White);
+    ssd1306_WriteString(imu_ok ? "IMU ok al encender" : "IMU no", Font_7x10, White);
     ssd1306_SetCursor(0, 50);
     ssd1306_WriteString(mag_ok ? "Brujula ok" : "Brujula no", Font_7x10, White);
     ssd1306_UpdateScreen();
@@ -984,6 +987,9 @@ void CtrlLink_OnInfo(void)
     char buf[96];
     snprintf(buf, sizeof buf, "INFO encendida hace %lu s, ultimo reinicio por: %s",
              (unsigned long)(HAL_GetTick() / 1000u), reset_cause());
+    CtrlLink_Print(buf);
+    snprintf(buf, sizeof buf, "INFO IMU %s ahora; se cayo %u veces, volvio %u",
+             imu_ok ? "OK" : "SIN RESPUESTA", imu_drops, imu_recovers);
     CtrlLink_Print(buf);
 }
 
