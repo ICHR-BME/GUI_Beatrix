@@ -415,6 +415,17 @@ class MainWindow(QMainWindow):
         self.speed_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
         self.speed.valueChanged.connect(lambda x: self.speed_lbl.setText(f"{x} %"))
         ml.addLayout(row(QLabel("Velocidad", objectName="muted"), self.speed, self.speed_lbl, spacing=10))
+        self.turn = QSlider(Qt.Horizontal)
+        self.turn.setRange(10, 100)
+        self.turn.setValue(int(QSettings("Beatrix", "ControlLink").value("turn_pct", 40)))
+        self.turn.setFocusPolicy(Qt.NoFocus)
+        self.turn.setToolTip("Qué tan fuerte gira con A/D. 100 % = la rueda interior se detiene (pivota y "
+                             "patina); 30–50 % = curvas abiertas, mejor para grabar y en pasto.")
+        self.turn_lbl = QLabel(f"{self.turn.value()} %", objectName="muted")
+        self.turn_lbl.setFixedWidth(38)
+        self.turn_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        self.turn.valueChanged.connect(self._turn_changed)
+        ml.addLayout(row(QLabel("Giro", objectName="muted"), self.turn, self.turn_lbl, spacing=10))
         self.rec_btn = button("Grabar", "rec", f"Graba una rutina con lo que manejes ({key_label('Ctrl+R')})",
                               slot=self.toggle_record, checkable=True, ico="rec")
         ml.addLayout(row(self.rec_btn,
@@ -657,6 +668,10 @@ class MainWindow(QMainWindow):
             self.note.set(f"{b('En vivo')} · modo {mode}", "ok")
 
     # ================================================================ ctx para las pestañas
+    def _turn_changed(self, x: int) -> None:
+        self.turn_lbl.setText(f"{x} %")
+        QSettings("Beatrix", "ControlLink").setValue("turn_pct", x)
+
     def _set_heading_hold(self, on: bool) -> None:
         self.params_tab.set_value("hh_on", 1 if on else 0)
         self.params_tab._save()
@@ -913,7 +928,9 @@ class MainWindow(QMainWindow):
         keys = self.dpad.pressed() | self.keyfilter.keys
         s = self.speed.value() / 100.0
         v = s * ((1 if "up" in keys else 0) - (1 if "down" in keys else 0))
-        w = s * ((1 if "left" in keys else 0) - (1 if "right" in keys else 0))
+        # giro relativo a la velocidad: con 40 % la rueda interior va a ~43 % de la exterior
+        # (curva abierta); sin avanzar, gira en su lugar con la misma fuerza
+        w = s * self.turn.value() / 100.0 * ((1 if "left" in keys else 0) - (1 if "right" in keys else 0))
         return v, w, keys
 
     def front_distance(self) -> float:
