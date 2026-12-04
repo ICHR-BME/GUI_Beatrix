@@ -77,7 +77,10 @@ class RoutinesTab(QWidget):
         g.addWidget(button("Eliminar", "ghost", slot=self.delete, ico="trash", ico_color="#f87171"), 1, 1)
         g.addWidget(button("Ruta desde mapa…", "ghost", "Crea una ruta con coordenadas de Google Maps o tramos "
                            "medidos con cinta, para «Seguir ruta + evasión»", slot=self.from_map, ico="map"), 2, 0, 1, 2)
-        g.addWidget(button("Abrir carpeta", "ghost", slot=self.open_folder, ico="folder"), 3, 0, 1, 2)
+        g.addWidget(button("Copiar y editar ruta…", "ghost", "Crea una copia de la rutina seleccionada como "
+                           "tramos (distancia y giro) o coordenadas que puedes cambiar; la original no se toca",
+                           slot=self.edit_copy, ico="edit"), 3, 0, 1, 2)
+        g.addWidget(button("Abrir carpeta", "ghost", slot=self.open_folder, ico="folder"), 4, 0, 1, 2)
         ll.addLayout(g)
         self.folder_lbl = faint("")
         ll.addWidget(self.folder_lbl)
@@ -413,6 +416,39 @@ class RoutinesTab(QWidget):
             self._how_changed(1)                 # estas rutas se siguen con «Seguir ruta + evasión»
             self.ctx.log("sys", f"Ruta «{r.name}» creada desde el mapa: {r.notes}")
 
+    def edit_copy(self) -> None:
+        """Copia editable: las rutas del mapa vuelven a abrir lo que se escribió; las grabadas (o
+        las de solo segmentos) se convierten en tramos rectos con sus esquinas."""
+        from . import maproute as MR
+        cur = self.current
+        if not cur:
+            QMessageBox.information(self, "Copiar y editar", "Primero selecciona una rutina.")
+            return
+        src = dict(cur.source) if cur.source else {}
+        if not src:
+            if cur.path:
+                pts = N.path_from_pose_log(cur.path)
+            else:
+                g = self.ctx.geom
+                xs, ys = R.predict_path(self.segments(), g.v_max, g.w_max)
+                pts = list(zip(xs, ys))
+            corners = MR.simplify(pts, 0.05 if is_map_route(cur) else 0.15)
+            if len(corners) < 2 or sum(math.hypot(b[0] - a[0], b[1] - a[1])
+                                       for a, b in zip(corners, corners[1:])) < 0.05:
+                QMessageBox.information(self, "Copiar y editar", "Esta rutina no recorre nada que se pueda editar.")
+                return
+            src = {"mode": 1, "text": MR.legs_text(corners)}
+        dlg = MapRouteDialog(self, self.ctx.geom, source=src, name=f"{cur.name} (copia)",
+                             title=f"Copiar y editar «{cur.name}»")
+        if dlg.exec() and dlg.route is not None:
+            r = dlg.route
+            r.name = dlg.name.text().strip() or f"{cur.name} (copia)"
+            r.created = time.strftime("%Y-%m-%d %H:%M:%S")
+            r.speed_pct = cur.speed_pct
+            self.add_recorded(r)
+            self._how_changed(1)
+            self.ctx.log("sys", f"Copia «{r.name}» creada a partir de «{cur.name}»: {r.notes}")
+
     def add_recorded(self, r: R.Routine) -> None:
         R.save(r, storage.routines_dir())
         self.dirty = False
@@ -694,9 +730,10 @@ class MapRouteDialog(QDialog):
     EXAMPLE_LEGS = ("# distancia en m, giro en grados después del tramo (+ izquierda, − derecha)\n"
                     "4.0, 90\n6.5, 90\n4.0, 90\n6.5, 0\n")
 
-    def __init__(self, parent, geom) -> None:
+    def __init__(self, parent, geom, source: dict | None = None, name: str | None = None,
+                 title: str = "Ruta desde mapa") -> None:
         super().__init__(parent)
-        self.setWindowTitle("Ruta desde mapa")
+        self.setWindowTitle(title)
         self.resize(820, 560)
         self.geom = geom
         self.route: R.Routine | None = None
@@ -742,7 +779,23 @@ class MapRouteDialog(QDialog):
         style_plot(self.plot.getPlotItem(), "y (m, izquierda)", "x (m, adelante)")
         self.plot.setAspectLocked(True)
         root.addWidget(self.plot, 1)
-        self._mode_changed(0)
+        if source:
+            # editar una copia: lo que se escribió (o los tramos sacados de la ruta)
+            self.mode.blockSignals(True)
+            self.mode.setCurrentIndex(int(source.get("mode", 1)))
+            self.mode.blockSignals(False)
+            coords = self.mode.currentIndex() == 0
+            for w in (self.head_mode, self.head, self.close_loop):
+                w.setEnabled(coords)
+            self.head_mode.setCurrentIndex(int(source.get("head_mode", 0)))
+            self.head.setValue(float(source.get("head", 0.0)))
+            self.close_loop.setChecked(bool(source.get("close_loop", True)))
+            self.ok_btn.setText("Crear copia")
+            if name:
+                self.name.setText(name)
+            self.text.setPlainText(str(source.get("text", "")))
+        else:
+            self._mode_changed(0)
 
     def _mode_changed(self, i: int) -> None:
         coords = i == 0
@@ -780,4 +833,7 @@ class MapRouteDialog(QDialog):
         self.info.setText(f"{head}{len(mr.legs)} tramos, {mr.length():.1f} m en total: {legs}. "
                           "El triángulo verde es la salida, mirando hacia +x.")
         self.route = MR.to_routine(self.name.text().strip() or "Pista", mr, self.geom.v_max, self.geom.w_max)
+        self.route.source = {"mode": self.mode.currentIndex(), "text": self.text.toPlainText(),
+                             "head_mode": self.head_mode.currentIndex(), "head": self.head.value(),
+                             "close_loop": self.close_loop.isChecked()}
         self.ok_btn.setEnabled(True)

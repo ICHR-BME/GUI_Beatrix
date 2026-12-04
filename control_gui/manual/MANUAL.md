@@ -242,6 +242,8 @@ En vez de grabar manejando (en pasto o piso con juntas la odometría se ensucia)
 - La vista previa muestra la ruta en el marco del robot y la lista de tramos con distancias y giros: compáralos con la pista real antes de correrla.
 - La rutina se crea con la ruta para **Seguir ruta + evasión** (la STM32 la sigue en lazo cerrado y rodea obstáculos). Las rutas de más de 200 puntos se reducen al subirlas.
 
+**Copiar y editar ruta…** (bajo la lista de rutinas): hace una copia de la rutina seleccionada y la abre en este mismo diálogo para cambiarla; la original no se toca. Las rutas hechas desde el mapa vuelven con lo que escribiste (coordenadas o tramos). Las rutas viejas, las grabadas manejando y las de solo segmentos se convierten en **tramos** (`distancia, giro después`): cambia una distancia, un ángulo, agrega o borra líneas y mira la vista previa. Una línea `0, giro` al principio gira antes de arrancar.
+
 Precisión: Google Maps ubica puntos con ~1 m de error, y el robot se ubica con encoders + giroscopio (+ brújula calibrada), así que el error crece con la distancia recorrida. Calibra `wheel_mm` en esa superficie (5 m con cinta) y la brújula ahí mismo antes de correr.
 
 ## 7. Pestaña Planta (identificación)

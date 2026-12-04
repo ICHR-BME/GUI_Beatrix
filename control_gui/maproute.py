@@ -115,6 +115,42 @@ def _legs(pts: list[tuple[float, float]]) -> list[tuple[float, float]]:
     return legs
 
 
+def simplify(pts: list[tuple[float, float]], tol: float = 0.05) -> list[tuple[float, float]]:
+    """Ramer–Douglas–Peucker: deja solo las esquinas (los puntos que se salen más de `tol` m
+    de la recta entre sus vecinos)."""
+    if len(pts) < 3:
+        return list(pts)
+    keep = [False] * len(pts)
+    keep[0] = keep[-1] = True
+    stack = [(0, len(pts) - 1)]
+    while stack:
+        a, b = stack.pop()
+        (x0, y0), (x1, y1) = pts[a], pts[b]
+        L = math.hypot(x1 - x0, y1 - y0)
+        best, bi = -1.0, -1
+        for i in range(a + 1, b):
+            x, y = pts[i]
+            d = (abs((x1 - x0) * (y0 - y) - (x0 - x) * (y1 - y0)) / L) if L > 1e-9 else math.hypot(x - x0, y - y0)
+            if d > best:
+                best, bi = d, i
+        if bi >= 0 and best > tol:
+            keep[bi] = True
+            stack += [(a, bi), (bi, b)]
+    return [p for p, k in zip(pts, keep) if k]
+
+
+def legs_text(mr_or_pts) -> str:
+    """Texto «distancia, giro después» (lo que lee from_legs) que rehace la misma ruta."""
+    legs = mr_or_pts.legs if isinstance(mr_or_pts, MapRoute) else _legs(list(mr_or_pts))
+    lines = ["# distancia en m, giro en grados después del tramo (+ izquierda, − derecha)"]
+    if legs and abs(legs[0][1]) > 0.05:
+        lines.append(f"0, {legs[0][1]:.1f}        # gira antes de arrancar")
+    for i, (d, _) in enumerate(legs):
+        nxt = legs[i + 1][1] if i + 1 < len(legs) else 0.0
+        lines.append(f"{d:.2f}, {nxt:.1f}")
+    return "\n".join(lines) + "\n"
+
+
 def densify(pts: list[tuple[float, float]], step: float = 0.10) -> list[tuple[float, float]]:
     out = [pts[0]]
     for (x0, y0), (x1, y1) in zip(pts, pts[1:]):

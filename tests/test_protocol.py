@@ -463,3 +463,18 @@ def test_map_route_detected_and_not_recorded():
     rec = R.Routine(name="grabada", path=[[0, 0, 0, 0], [0.1, 0.05, 0, 0.01]], encoders=[[0, 0, 0]])
     assert not is_map_route(rec)
     assert not is_map_route(R.Routine(name="vacía"))
+
+
+def test_route_copy_roundtrip_legs():
+    import json
+    from control_gui import maproute as MR
+    from control_gui import nav as N
+    mr = MR.from_legs([(0, 30), (5, -90), (3.5, 45), (2, 0)])
+    r = MR.to_routine("pista", mr, 0.7, 3.8)
+    pts = N.path_from_pose_log(r.path)
+    again = MR.from_legs(MR.parse_lines(MR.legs_text(MR.simplify(pts, 0.05))))
+    assert len(again.legs) == len(mr.legs)
+    for (d1, t1), (d2, t2) in zip(mr.legs, again.legs):
+        assert abs(d1 - d2) < 0.02 and abs(t1 - t2) < 0.5
+    r.source = {"mode": 1, "text": "5, 90\n"}
+    assert R.Routine.from_json(json.loads(json.dumps(r.to_json()))).source == r.source

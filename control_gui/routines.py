@@ -41,6 +41,7 @@ class Routine:
     # opcionales: grabados si había telemetría
     path: list[list[float]] = field(default_factory=list)       # [[t, x, y, th], ...]
     encoders: list[list[float]] = field(default_factory=list)   # [[t, encL, encR], ...]
+    source: dict = field(default_factory=dict)   # rutas del mapa: lo escrito en el diálogo (para editarlas)
     file: str = ""                   # ruta del archivo (no se guarda)
 
     @property
@@ -58,6 +59,8 @@ class Routine:
             d["path"] = [[round(v, 4) for v in p] for p in self.path]
         if self.encoders:
             d["encoders"] = [[round(v, 4) for v in p] for p in self.encoders]
+        if self.source:
+            d["source"] = self.source
         return d
 
     @classmethod
@@ -72,7 +75,8 @@ class Routine:
                 segs.append(Segment(float(s[0]), float(s[1]), float(s[2])))
         return cls(name=d.get("name", "sin nombre"), segments=segs, created=d.get("created", ""),
                    notes=d.get("notes", ""), speed_pct=int(d.get("speed_pct", 50)),
-                   path=d.get("path", []), encoders=d.get("encoders", []), file=file)
+                   path=d.get("path", []), encoders=d.get("encoders", []),
+                   source=d.get("source", {}) if isinstance(d.get("source"), dict) else {}, file=file)
 
 
 # ------------------------------------------------------------ grabación
