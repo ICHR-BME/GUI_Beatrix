@@ -43,6 +43,7 @@ static Seg_t    s_segs[CTRL_LINK_MAX_SEGMENTS];
 static uint16_t s_nsegs;
 static float    s_wp[CTRL_LINK_MAX_WAYPOINTS][2];
 static uint16_t s_nwp;
+static int32_t  s_wsum;                       /* Σ x_mm + 3·y_mm de lo recibido (para W,R) */
 static volatile uint8_t s_w_run, s_w_start, s_w_abort;
 static float    s_w_v;
 static volatile uint8_t  s_r_run;
@@ -270,11 +271,17 @@ static void handle_line(char *l)
     case 'M': case 'm':
         if (arg1) {
             int m = atoi(arg1);
-            ctrl.mode = (uint8_t)(m < 0 ? 0 : (m > 2 ? 2 : m));
+            m = m < 0 ? 0 : (m > 2 ? 2 : m);
+            /* el mismo modo otra vez (la GUI lo manda al reconectar el Bluetooth) no corta
+             * la ruta ni la rutina que la STM32 está corriendo sola */
+            const uint8_t same = (uint8_t)m == ctrl.mode;
+            ctrl.mode = (uint8_t)m;
             ctrl.manual = (uint8_t)(ctrl.mode == CTRL_MODE_MANUAL);
             ctrl.v = ctrl.w = 0;
-            routine_stop(1);
-            path_stop();
+            if (!same) {
+                routine_stop(1);
+                path_stop();
+            }
             ctrl.rx_count++;
             queue_msg_int("OK modo ", ctrl.mode);
         }
@@ -333,14 +340,17 @@ static void handle_line(char *l)
         case 'c':
             path_stop();
             s_nwp = 0;
+            s_wsum = 0;
             queue_msg("OK ruta borrada", NULL);
             break;
         case 'a':
             if (arg2 && s_nwp < CTRL_LINK_MAX_WAYPOINTS) {
                 char *c2 = strchr(arg2, ',');
                 if (c2) {
-                    s_wp[s_nwp][0] = strtof(arg2, NULL) / 1000.f;
-                    s_wp[s_nwp][1] = strtof(c2 + 1, NULL) / 1000.f;
+                    const long xm = strtol(arg2, NULL, 10), ym = strtol(c2 + 1, NULL, 10);
+                    s_wp[s_nwp][0] = (float)xm / 1000.f;
+                    s_wp[s_nwp][1] = (float)ym / 1000.f;
+                    s_wsum += (int32_t)(xm + 3 * ym);
                     s_nwp++;
                 }
             } else if (s_nwp >= CTRL_LINK_MAX_WAYPOINTS) {
@@ -348,6 +358,22 @@ static void handle_line(char *l)
             }
             break;
         case 'r':
+            if (arg2) {                           /* W,R,v,n,suma: ¿llegaron todos? */
+                char *e1 = strchr(arg2, ',');
+                char *e2 = e1 ? strchr(e1 + 1, ',') : NULL;
+                if (e1 && e2) {
+                    const long n = strtol(e1 + 1, NULL, 10), sum = strtol(e2 + 1, NULL, 10);
+                    if (n != (long)s_nwp || sum != (long)s_wsum) {
+                        char num[24];
+                        char *q = put_int(num, s_nwp);
+                        *q++ = '/';
+                        q = put_int(q, (int32_t)n);
+                        *q = '\0';
+                        queue_msg("ERR ruta incompleta ", num);
+                        break;
+                    }
+                }
+            }
             if (s_nwp >= 2) {
                 s_w_v = arg2 ? strtof(arg2, NULL) : 0.5f;
                 if (!(s_w_v > 0.f)) s_w_v = 0.5f;

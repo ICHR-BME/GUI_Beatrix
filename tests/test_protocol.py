@@ -535,3 +535,22 @@ def test_double_lane_change_route():
     assert abs(xs[-1] - p.total()) < 0.3 and abs(ys[-1]) < 0.15
     assert LC.check(LC.DLCParams(change=0.8, back=0.8, offset=1.0), 0.5, 3.8, 0.7)
     assert LC.DLCParams.from_dict(r.source) == p
+
+
+def test_onboard_route_full_lap_and_checksum():
+    import math
+    from control_gui import nav as N
+    # una vuelta rectangular de ~140 m: esquinas exactas y cabe en la STM32
+    corners = [(0, 0), (40, 0), (40, 30), (0, 30), (0, 0)]
+    dense = N.resample(corners, 0.05)
+    wp, step = N.onboard_points(dense)
+    assert len(wp) <= N.MAX_ONBOARD_POINTS and step <= 0.26
+    for c in corners:
+        assert min(math.hypot(x - c[0], y - c[1]) for x, y in wp) < 0.03
+    gaps = [math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(wp, wp[1:])]
+    assert max(gaps) <= step + 1e-6
+    short, st = N.onboard_points([(0, 0), (1.08, 0)])
+    assert st == 0.05 and abs(short[-1][0] - 1.08) < 1e-9
+    assert P.path_checksum([(0.1, 0.2), (-0.05, 0.0)]) == 100 + 600 - 50
+    assert P.cmd_path_run(0.5, 2, 650) == "W,R,0.5,2,650\n"
+    assert P.parse_event("ERR ruta incompleta 597/600") == ("wincomplete", 597, 600)

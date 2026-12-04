@@ -25,7 +25,7 @@ PASS = SHIFT  # compatibilidad
 STATE_CODE = {FOLLOW: 0, TURN: 1, SHIFT: 2, BESIDE: 2, DONE: 3, BLOCKED: 4}
 STATE_NAME = {0: "siguiendo la ruta", 1: "esquivando: girando", 2: "esquivando: rodeando",
               3: "llegó", 4: "bloqueado"}
-MAX_ONBOARD_POINTS = 200   # puntos que guarda la STM32 (firmware/stm32/ctrl_link.h)
+MAX_ONBOARD_POINTS = 800   # puntos que guarda la STM32 (CTRL_LINK_MAX_WAYPOINTS en ctrl_link.h)
 REAR_MARGIN = 0.25         # m: del sensor lateral (≈10 cm detrás del eje) a la cola (≈25 cm) + holgura
 
 
@@ -48,6 +48,54 @@ def resample(points: list[tuple[float, float]], step: float = 0.05) -> list[tupl
     if math.hypot(out[-1][0] - points[-1][0], out[-1][1] - points[-1][1]) > 1e-6:
         out.append(points[-1])
     return out
+
+
+def _rdp(pts: list[tuple[float, float]], tol: float) -> list[tuple[float, float]]:
+    """Ramer–Douglas–Peucker iterativo: deja las esquinas."""
+    if len(pts) < 3:
+        return list(pts)
+    keep = [False] * len(pts)
+    keep[0] = keep[-1] = True
+    stack = [(0, len(pts) - 1)]
+    while stack:
+        i, j = stack.pop()
+        (x0, y0), (x1, y1) = pts[i], pts[j]
+        dx, dy = x1 - x0, y1 - y0
+        L = math.hypot(dx, dy)
+        best, k = -1.0, -1
+        for m in range(i + 1, j):
+            px, py = pts[m]
+            d = (abs(dy * (px - x0) - dx * (py - y0)) / L) if L > 1e-9 else math.hypot(px - x0, py - y0)
+            if d > best:
+                best, k = d, m
+        if k >= 0 and best > tol:
+            keep[k] = True
+            stack += [(i, k), (k, j)]
+    return [p for p, kp in zip(pts, keep) if kp]
+
+
+def onboard_points(pts: list[tuple[float, float]], max_n: int = MAX_ONBOARD_POINTS
+                   ) -> tuple[list[tuple[float, float]], float]:
+    """Puntos para la STM32: las esquinas exactas (RDP, 2 cm) y, entre ellas, puntos cada
+    `step` m. step = 5 cm en rutas cortas, hasta 25 cm en las largas, y más si no caben en
+    `max_n` (una vuelta de 150 m queda cada ~25 cm en unos 600 puntos)."""
+    corners = _rdp(resample(pts, 0.02), 0.02) if len(pts) > 2 else list(pts)
+    length = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(corners, corners[1:]))
+    step = max(0.05, min(0.25, length / 200.0))
+
+    def build(st):
+        out = [corners[0]]
+        for (x0, y0), (x1, y1) in zip(corners, corners[1:]):
+            seg = math.hypot(x1 - x0, y1 - y0)
+            k = max(1, int(math.ceil(seg / st - 1e-9)))
+            out += [(x0 + (x1 - x0) * i / k, y0 + (y1 - y0) * i / k) for i in range(1, k + 1)]
+        return out
+
+    out = build(step)
+    while len(out) > max_n:
+        step *= 1.1
+        out = build(step)
+    return out, step
 
 
 def path_from_pose_log(path: list[list[float]]) -> list[tuple[float, float]]:

@@ -216,6 +216,14 @@ class RoutinesTab(QWidget):
         self.avoid.toggled.connect(lambda on: QSettings("Beatrix", "ControlLink").setValue(
             "follow_avoid", "true" if on else "false"))
         o2.addWidget(self.avoid)
+        self.onboard_chk = QCheckBox("Correr en la STM32")
+        self.onboard_chk.setChecked(QSettings("Beatrix", "ControlLink").value("follow_onboard", "true") == "true")
+        self.onboard_chk.setToolTip("Seguir ruta: la ruta se sube a la STM32 y ella la recorre sola, con su "
+                                    "odometría. Si se cae el Bluetooth sigue hasta el final de la vuelta. "
+                                    "Apagado, la sigue la PC por Bluetooth (se detiene si se pierde la señal).")
+        self.onboard_chk.toggled.connect(lambda on: QSettings("Beatrix", "ControlLink").setValue(
+            "follow_onboard", "true" if on else "false"))
+        o2.addWidget(self.onboard_chk)
         o2.addStretch(1)
         rl.addLayout(o2)
 
@@ -656,6 +664,7 @@ class RoutinesTab(QWidget):
         else:
             self.how_hint.setText("Repite v, w y tiempos tal cual se grabaron.")
         self.avoid.setEnabled(i == 1)
+        self.onboard_chk.setEnabled(i == 1)
         self.loops.setEnabled(i == 0)
         # "Correr en STM32" sube la ruta y la arranca en un paso; "Subir" solo aplica a la rutina por tiempo
         self.upload_btn.setEnabled(i == 0)
@@ -722,7 +731,10 @@ class RoutinesTab(QWidget):
             if not pts:
                 QMessageBox.information(self, "Rutinas", "Primero selecciona una rutina con movimiento.")
                 return
-            self.ctx.start_follow(pts, self.cruise_speed(), self.current.name)
+            if self.onboard_chk.isChecked() and not self.ctx.is_demo():
+                self.ctx.run_follow_onboard(pts, self.cruise_speed(), self.current.name)
+            else:
+                self.ctx.start_follow(pts, self.cruise_speed(), self.current.name)
             return
         segs = self._ready_segments()
         if segs:

@@ -187,8 +187,16 @@ def cmd_path_add(x_m: float, y_m: float) -> str:
     return f"W,A,{int(round(x_m * 1000))},{int(round(y_m * 1000))}\n"
 
 
-def cmd_path_run(v: float) -> str:
-    return f"W,R,{_fmt(max(0.05, min(1.0, v)))}\n"
+def path_checksum(points) -> int:
+    """Σ x_mm + 3·y_mm, como la cuenta la STM32 al recibir W,A (para saber si llegaron todos)."""
+    return sum(int(round(x * 1000)) + 3 * int(round(y * 1000)) for x, y in points)
+
+
+def cmd_path_run(v: float, n: int | None = None, checksum: int | None = None) -> str:
+    v = _fmt(max(0.05, min(1.0, v)))
+    if n is None or checksum is None:
+        return f"W,R,{v}\n"
+    return f"W,R,{v},{int(n)},{int(checksum)}\n"
 
 
 def cmd_path_abort() -> str:
@@ -270,6 +278,12 @@ def parse_event(line: str) -> tuple | None:
             return ("wstep", int(float(parts[0])), int(float(parts[1])) if len(parts) > 1 else 0)
         except ValueError:
             return None
+    if up.startswith("ERR RUTA INCOMPLETA"):
+        try:
+            got, total = s.split()[-1].split("/")
+            return ("wincomplete", int(got), int(total))
+        except ValueError:
+            return ("wincomplete", -1, -1)
     if up.startswith("WE"):
         try:
             return ("wend", int(float(s[3:].split(",")[0])) if len(s) > 3 else 1)

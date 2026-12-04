@@ -106,6 +106,27 @@ def test_ctrl_link_path_commands(tmp_path):
     assert any(l.startswith("INFO,beatrix fw=2.2") for l in lines)
 
 
+def test_ctrl_link_path_checksum_and_same_mode(tmp_path):
+    """W,R,v,n,suma no arranca si faltó un punto; repetir el modo no corta la ruta."""
+    exe = _build(tmp_path, "link_main", [STUB / "link_main.c"])
+    script = "\n".join([
+        "M,1", "W,C", "W,A,0,0", "W,A,500,-250",
+        "W,R,0.4,3,-250",                       # dice 3 puntos: faltó uno → no arranca
+        "#start",
+        "W,R,0.4,2,-250",                       # 0 + 0 + 500 + 3·(−250) = −250 → arranca
+        "#start", "M,1", "#abort", "#path",     # mismo modo: sigue corriendo
+        "M,0", "#abort",                        # otro modo sí la detiene
+    ]) + "\n"
+    out = subprocess.run([str(exe)], input=script, capture_output=True, text=True, check=True).stdout
+    lines = out.strip().splitlines()
+    assert "ERR ruta incompleta 2/3" in lines
+    i = lines.index("ERR ruta incompleta 2/3")
+    assert lines[i + 1] == "start=0 v=-1" and "OK ruta 2" in lines and "start=1 v=0.4" in lines
+    j = lines.index("start=1 v=0.4")
+    assert lines[j + 1:j + 4] == ["OK modo 1", "abort=0", "n=2 last=0.5,-0.25 run=1"]
+    assert "WE,0" in lines[j + 4:] and "abort=1" in lines[j + 4:]
+
+
 def test_heading_fusion(tmp_path):
     """heading.c: bias aprendido quieto, brújula corrige deriva, ignora campo deformado, calibra."""
     exe = _build(tmp_path, "heading_main", [STUB / "heading_main.c", FW / "heading.c", FW / "control.c"])

@@ -929,9 +929,13 @@ class MainWindow(QMainWindow):
         if self.recorder.active:
             self.toggle_record()
         if self.link:
-            if self.link.connected:
+            if self.link.connected and not (self.follow_onboard or self.onboard_running):
                 self.link.send(P.cmd_stop())
                 time.sleep(0.05)
+            elif self.link.connected:
+                # la STM32 corre la ruta sola: desconectar (o cerrar la GUI) no la detiene;
+                # para eso está «Detener» / Paro de emergencia, o el botón azul B1 del carro
+                self.log("sys", "Desconectado: la STM32 sigue con la ruta hasta terminar la vuelta.")
             self.link.stop()
         self._drain_once()
         self.link = None
@@ -1395,9 +1399,8 @@ class MainWindow(QMainWindow):
             return
         self.stop_playback()
         self.stop_follow()
-        length = sum(math.hypot(b2[0] - a2[0], b2[1] - a2[1]) for a2, b2 in zip(pts, pts[1:]))
-        step = max(0.05, length / (N.MAX_ONBOARD_POINTS - 2))
-        wp = N.resample(pts, step)
+        # esquinas exactas y puntos cada 5–25 cm: una vuelta completa cabe en la STM32
+        wp, step = N.onboard_points(pts)
         g = self.geom
         if avoid is None:
             avoid = self.routines_tab.avoid.isChecked()
@@ -1411,8 +1414,11 @@ class MainWindow(QMainWindow):
                            ("r_safe", 1 if self.routines_tab.safe.isChecked() else 0)):
             lines.append(P.cmd_param(name_, val))
         lines.append(P.cmd_param("nav_v", v))   # la velocidad en vivo arranca en la de la ruta
-        lines.append(P.cmd_path_run(v))
+        # con cuántos puntos y su suma: si se perdió una línea por Bluetooth, la STM32 no arranca
+        # (contesta «ERR ruta incompleta») y la GUI la vuelve a subir
+        lines.append(P.cmd_path_run(v, len(wp), P.path_checksum(wp)))
         self._sync_speed_slider(v)
+        self._onboard_upload = (lines, 0, name)
         self.mode = P.MODE_MANUAL
         self._show_mode_page(self.mode)
         self.send_paced(lines)
@@ -1421,8 +1427,10 @@ class MainWindow(QMainWindow):
         self.follow_name = name
         self._onboard_follow_text = "subiendo la ruta…"
         self._overlay_route(wp)
-        self.log("sys", f"Subiendo la ruta de «{name}» a la STM32: {len(wp)} puntos cada {step * 100:.0f} cm "
-                        f"(~{len(lines) * 0.035:.1f} s) y ejecutando {'con' if avoid else 'sin'} evasión.")
+        self.log("sys", f"Subiendo la ruta de «{name}» a la STM32: {len(wp)} puntos (esquinas exactas, "
+                        f"cada ≤{step * 100:.0f} cm, ~{len(lines) * 0.035:.0f} s) y ejecutando "
+                        f"{'con' if avoid else 'sin'} evasión. Ya arrancada, la STM32 la recorre sola: si se "
+                        "cae el Bluetooth sigue hasta el final (para pararla sin Bluetooth: botón azul B1).")
 
     def upload_routine(self, segs: list[R.Segment], name: str) -> bool:
         if not self.is_connected():
@@ -1499,6 +1507,21 @@ class MainWindow(QMainWindow):
             restyle(self.play_pill)
             self.play_pill.setVisible(True)
             self.play_pill.setText(("Esquivando · " if code in (1, 2) else "Ruta · ") + f"{frac * 100:.0f} %")
+        elif ev[0] == "wincomplete":
+            lines, tries, name = getattr(self, "_onboard_upload", (None, 0, ""))
+            got, total = ev[1], ev[2]
+            if lines and tries < 2 and self.is_connected():
+                self._onboard_upload = (lines, tries + 1, name)
+                self.log("err", f"La ruta llegó incompleta a la STM32 ({got} de {total} puntos): "
+                                f"la vuelvo a subir (intento {tries + 2} de 3).")
+                self._onboard_follow_text = "volviendo a subir la ruta…"
+                self.send_paced(list(lines))
+            else:
+                self.follow_onboard = False
+                self.play_pill.setVisible(False)
+                self.routines_tab.set_progress(0, "No se pudo subir la ruta completa.")
+                self.log("err", f"La ruta no llegó completa a la STM32 ({got} de {total} puntos) después de "
+                                "3 intentos. Acerca la PC al carro o usa el cable USB y vuelve a intentar.")
         elif ev[0] == "wend":
             ok = ev[1] == 1
             self.follow_onboard = False
@@ -1619,7 +1642,10 @@ class MainWindow(QMainWindow):
             self._connected_at = time.monotonic()
             self.reconnect_left = 0
             self.reconnect_timer.stop()
-            link.send(P.cmd_mode(self.mode))
+            if not (self.follow_onboard or self.onboard_running):
+                link.send(P.cmd_mode(self.mode))
+            else:
+                self.log("sys", "Reconectado: la STM32 sigue con la ruta que va corriendo sola.")
             link.send(P.cmd_info())
             if self.is_demo():
                 self.new_track(self.track_seed)

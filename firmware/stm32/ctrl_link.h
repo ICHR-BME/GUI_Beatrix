@@ -24,7 +24,8 @@
  *     D,<v>,<w>        manual, v y w en [-1,1]    S           paro (aborta rutina)
  *     K,<nombre>,<v>   parámetro (kp, d_stop…)    P,<señal>,<pin>  reasignar GPIO (ej. P,US1_TRIG,PB3)
  *     Q,C | Q,A,v,w,ms | Q,R,<veces> | Q,X        rutina guardada en la STM32
- *     W,C | W,A,x_mm,y_mm | W,R,<v> | W,X         ruta para seguir con evasión (nav.c)
+ *     W,C | W,A,x_mm,y_mm | W,R,<v>[,n,suma] | W,X   ruta para seguir con evasión (nav.c);
+ *                      con n y suma (Σ x_mm + 3·y_mm) no arranca si faltó algún punto
  *     Z                encoders/odometría a cero  ?           pide INFO
  */
 #ifndef CTRL_LINK_H
@@ -52,7 +53,7 @@
 #define CTRL_LINK_MAX_PINS 16u
 #endif
 #ifndef CTRL_LINK_MAX_WAYPOINTS
-#define CTRL_LINK_MAX_WAYPOINTS 200u      /* 200 x 8 B = 1.6 KB de RAM */
+#define CTRL_LINK_MAX_WAYPOINTS 800u      /* 800 x 8 B = 6.4 KB de RAM: una vuelta de ~150 m cada 20 cm */
 #endif
 #define CTRL_LINK_FW_VERSION "2.2"
 
