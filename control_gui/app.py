@@ -1106,7 +1106,7 @@ class MainWindow(QMainWindow):
     # ================================================================ seguir ruta + evasión
     def _nav_params(self, v: float) -> N.NavParams:
         return N.NavParams(v_cruise=v, d_stop=self.param("d_stop", 25), d_slow=self.param("d_slow", 50),
-                           side_min=self.param("us_side_min", 15))
+                           side_min=self.param("us_side_min", 15), lookahead=self.param("nav_ld", 0.7))
 
     def _follow_state_text(self) -> str:
         if self.follower is not None:
@@ -1138,7 +1138,10 @@ class MainWindow(QMainWindow):
         self.play_pill.setVisible(True)
         self.last_drive = None
         self.robot_tab.set_overlay([p[0] for p in wp], [p[1] for p in wp])
-        self.log("sys", f"Siguiendo la ruta de «{name}» con evasión ({len(wp)} puntos, v = {v:.2f}).")
+        avoid = self.routines_tab.avoid.isChecked()
+        self.log("sys", f"Siguiendo la ruta de «{name}» {'con' if avoid else 'sin'} evasión ({len(wp)} puntos, "
+                        f"v = {v:.2f}, mirando {self.param('nav_ld', 0.7):.2f} m adelante).")
+        self._follow_log_open(name)
 
     def _follow_tick(self, now: float) -> None:
         f = self.follower
@@ -1165,6 +1168,7 @@ class MainWindow(QMainWindow):
                 self._send_drive(0.0, 0.0, now)
                 return
         v, w = f.step(rx, ry, th - oth, d, 0.05)
+        self._follow_log_row(now, rx, ry, th - oth, f, v, w)
         self.routines_tab.set_progress(f.progress, f"PC · {N.STATE_NAME[N.STATE_CODE[f.state]]} · "
                                                    f"{f.progress * 100:.0f} % · {f.avoids} esquives")
         evading = f.state in (N.TURN, N.PASS)
@@ -1177,6 +1181,42 @@ class MainWindow(QMainWindow):
             self.stop_follow()
             return
         self._send_drive(v, w, now)
+
+    def _follow_log_open(self, name: str) -> None:
+        """Cada «Seguir ruta» queda en Documentos/Beatrix/logs/seguir_*.csv para revisar qué vio
+        y qué mandó (pose en el marco de la ruta, objetivo, comandos y ultrasónicos)."""
+        self._follow_log_close()
+        try:
+            safe = re.sub(r"[^\w-]+", "_", name)[:40]
+            path = os.path.join(storage.logs_dir(), f"seguir_{time.strftime('%Y%m%d_%H%M%S')}_{safe}.csv")
+            self._flog_f = open(path, "w", newline="", encoding="utf-8")
+            self._flog = csv.writer(self._flog_f)
+            self._flog.writerow(["t_s", "x_m", "y_m", "th_deg", "idx", "state", "tx_m", "ty_m",
+                                 "v_cmd", "w_cmd", "d_fl", "d_fr", "d_l", "d_r", "yaw_imu"])
+            self._flog_t0 = time.perf_counter()
+            self.log("sys", f"Registro del seguimiento: {path}")
+        except OSError as e:
+            self._flog = None
+            self.log("err", f"No se pudo crear el registro del seguimiento: {e}")
+
+    def _follow_log_row(self, now, x, y, th, f, v, w) -> None:
+        if getattr(self, "_flog", None) is None:
+            return
+        tel = getattr(self.robot_tab, "_last_tel", None)
+        yaw = tel.yaw_deg if tel is not None else float("nan")
+        dr = [self.robot_tab.dist[i] if i is not None else float("nan") for i in self.us_order()]
+        self._flog.writerow([f"{now - self._flog_t0:.3f}", f"{x:.3f}", f"{y:.3f}", f"{math.degrees(th):.1f}",
+                             f.idx, f.state, f"{f.target[0]:.3f}", f"{f.target[1]:.3f}", f"{v:.3f}",
+                             f"{w:.3f}", *(f"{q:.0f}" if q is not None and math.isfinite(q) else "" for q in dr),
+                             f"{yaw:.1f}"])
+
+    def _follow_log_close(self) -> None:
+        if getattr(self, "_flog", None) is not None:
+            try:
+                self._flog_f.close()
+            except OSError:
+                pass
+        self._flog = None
 
     def _filtered_dists(self) -> list[float]:
         """FL, FR, L, R en cm con mediana de las últimas 5 lecturas: un eco falso suelto (o un
@@ -1197,6 +1237,7 @@ class MainWindow(QMainWindow):
             if user:
                 self.send(P.cmd_path_abort())
             self.follow_onboard = False if user else self.follow_onboard
+        self._follow_log_close()
         if self.follower is None:
             return
         self.follower = None
@@ -1220,6 +1261,7 @@ class MainWindow(QMainWindow):
         for name_, val in (("d_stop", self.param("d_stop", 25)), ("d_slow", self.param("d_slow", 50)),
                            ("mm_tick", g.meters_per_tick * 1000), ("track_mm", g.track * 1000),
                            ("v_max", g.v_max), ("w_max", g.w_max),
+                           ("nav_ld", self.param("nav_ld", 0.7)),
                            ("nav_avoid", 1 if self.routines_tab.avoid.isChecked() else 0),
                            ("r_safe", 1 if self.routines_tab.safe.isChecked() else 0)):
             lines.append(P.cmd_param(name_, val))

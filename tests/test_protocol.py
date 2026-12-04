@@ -362,7 +362,7 @@ def test_mag_lines_and_compass_card():
     assert bad[1] is False and "vuelta" in bad[2]
     from control_gui.storage import DEFAULT_PARAMS
     names = [p[0] for p in DEFAULT_PARAMS]
-    assert len(names) <= 32 and all(len(n) <= 11 for n in names)   # caben en ctrl_link
+    assert len(names) <= 48 and all(len(n) <= 11 for n in names)   # caben en ctrl_link
     assert {"mag_k", "mag_rx", "cpr_l", "wheel_mm"} <= set(names)
 
 

@@ -33,6 +33,7 @@ DEFAULT_PARAMS = [
     ["v_evasion", 0.5, "Evasión: velocidad de crucero (0–1)"],
     ["r_safe", 1, "Rutina en la STM32: esperar si hay obstáculo enfrente (1 = sí, 0 = no)"],
     ["w_dz", 0.25, "Giro mínimo (0–1): cualquier giro pedido arranca aquí, porque con menos las ruedas traseras no dejan girar. 0 = apagado"],
+    ["nav_ld", 0.7, "Seguir ruta: distancia (m) del punto al que apunta. Corto = zigzag; largo = corta las esquinas"],
     ["us_side_min", 15, "Ultrasónicos laterales: lecturas más cerca que esto (cm) son el propio robot y se ignoran"],
     ["pwm_ramp", 4, "Rampa del PWM (× 100 % por segundo; 4 = de 0 a tope en 0.25 s, 0 = sin rampa)"],
     # ir recto: lazo externo de rumbo con el yaw del IMU

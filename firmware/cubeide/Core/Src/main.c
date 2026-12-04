@@ -766,6 +766,7 @@ static uint8_t nav_step(float *v, float *w)
         p.d_stop = CtrlLink_Param("d_stop", 25.f);
         p.d_slow = CtrlLink_Param("d_slow", 50.f);
         p.side_min = CtrlLink_Param("us_side_min", 15.f);
+        p.lookahead = CtrlLink_Param("nav_ld", 0.7f);   /* corto + retraso = zigzag */
         Nav_Init(&nav, wp, n, CtrlLink_Param("v_max", 0.75f), CtrlLink_Param("w_max", 3.8f), &p);
         Odom_Reset(&odom);
         nav_on = 1;
