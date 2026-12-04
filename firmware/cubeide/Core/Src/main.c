@@ -384,11 +384,18 @@ static void mag_cfg(HeadingMagCfg_t *c)
 
 /* Libera el bus I2C si un esclavo quedó con SDA abajo (ruido de motores, reinicio a medias):
  * 9 pulsos de SCL y una condición de STOP, luego vuelve a iniciar el periférico. */
+static uint8_t i2c_lines = 3;                         /* bit0 SCL, bit1 SDA antes de liberar el bus */
+
 static void i2c_recover(void)
 {
     HAL_I2C_DeInit(&hi2c1);
     GPIO_InitTypeDef g = {0};
     g.Pin = GPIO_PIN_8 | GPIO_PIN_9;                      /* PB8 SCL, PB9 SDA */
+    g.Mode = GPIO_MODE_INPUT;                             /* primero solo mira quién jala las líneas */
+    g.Pull = GPIO_NOPULL;
+    HAL_GPIO_Init(GPIOB, &g);
+    i2c_lines = (uint8_t)((HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_8) == GPIO_PIN_SET ? 1u : 0u)
+                        | (HAL_GPIO_ReadPin(GPIOB, GPIO_PIN_9) == GPIO_PIN_SET ? 2u : 0u));
     g.Mode = GPIO_MODE_OUTPUT_OD;
     g.Pull = GPIO_PULLUP;
     g.Speed = GPIO_SPEED_FREQ_LOW;
@@ -475,6 +482,32 @@ static void mag_cal_poll(void)
 }
 
 /* cada tick (10 ms): giroscopio siempre, brújula a 50 Hz */
+/* Por qué no regresa la IMU (cada ~15 s mientras siga caída): quién contesta en el bus y
+ * cómo estaban las líneas. Distingue bus agarrado / módulo sin energía o colgado / cables. */
+static void imu_diag(uint32_t k)
+{
+    static uint32_t last = 0;
+    if (last && k - last < 1500u) return;
+    last = k;
+    const uint8_t mag = i2c_present((uint16_t)(0x2Cu << 1));
+    const uint8_t oled = i2c_present(OLED_ADDR);
+    const char *why;
+    if (!(i2c_lines & 2u))
+        why = "SDA pegada a 0: un modulo agarro el bus. Apaga y prende todo";
+    else if (!(i2c_lines & 1u))
+        why = "SCL en 0: corto o falta pull-up en PB8";
+    else if (mag || oled)
+        why = "el bus sirve pero la MPU no contesta: VCC/GND flojo o se colgo (apaga y prende)";
+    else
+        why = "nadie contesta: revisa GND y VCC de los modulos I2C";
+    char buf[90];
+    snprintf(buf, sizeof buf, "ERR IMU sigue caida. Bus: SCL %u SDA %u, contestan brujula %s pantalla %s",
+             i2c_lines & 1u, (i2c_lines >> 1) & 1u, mag ? "si" : "no", oled ? "si" : "no");
+    CtrlLink_Print(buf);
+    snprintf(buf, sizeof buf, "ERR IMU: %s", why);
+    CtrlLink_Print(buf);
+}
+
 static void imu_update(uint32_t k)
 {
     static uint8_t fails = 0, mfails = 0;
@@ -493,6 +526,8 @@ static void imu_update(uint32_t k)
                 if (isnan(yaw_deg)) yaw_deg = hdg.yaw;
                 if (!mag_ok) mag_ok = Qmc_Init(&hi2c1);
                 CtrlLink_Print("INFO IMU recuperada: ir recto vuelve a usar el giroscopio");
+            } else {
+                imu_diag(k);
             }
         }
         return;
