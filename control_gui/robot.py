@@ -41,8 +41,8 @@ class RobotGeometry:
     ticks_per_rev: float = 1975.5       # cuentas por vuelta de RUEDA: 493.9 por flanco de A medido, x4 en modo encoder
     # Nominales sin carga con 140 RPM: v = 140/60 · π · 0.1041 ≈ 0.76 m/s y
     # ω = v_rueda / (vía/2) ≈ 7.7 rad/s. Con carga y batería real serán menores: mídelos.
-    v_max: float = 0.75                 # m/s cuando v = 1 (para la vista previa de rutinas)
-    w_max: float = 7.6                  # rad/s cuando w = 1
+    v_max: float = 0.7                  # m/s cuando v = 1 (medido en la prueba de escalón)
+    w_max: float = 3.8                  # rad/s cuando w = 1 (medido en el fishhook; las ruedas patinan)
     # contorno del chasis (x adelante, y izquierda), m
     body_front: float = 0.024
     body_back: float = -0.226

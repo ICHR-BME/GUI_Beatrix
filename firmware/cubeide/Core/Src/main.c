@@ -261,6 +261,20 @@ static float heading_hold(float v, float w)
     return out;
 }
 
+/* Zona muerta del giro: con las ruedas traseras pegadas al piso, una diferencia chica entre
+ * ruedas no hace girar al carro. Cualquier giro pedido (|w| > 0.02) arranca en w_dz y crece
+ * hasta 1; así 10 % de giro ya mueve al carro. w_dz = 0 lo desactiva.
+ * Ajuste: modo manual, Giro al 10 %, W+A; sube w_dz hasta que apenas empiece a girar. */
+static float turn_dz(float w)
+{
+    const float dz = CtrlLink_Param("w_dz", 0.25f);
+    const float a = fabsf(w);
+    if (dz <= 0.f || a <= 0.02f) return w;
+    float o = dz + (1.f - dz) * a;
+    if (o > 1.f) o = 1.f;
+    return copysignf(o, w);
+}
+
 static void drive_vw(float v, float w)
 {
     float l = v - w, r = v + w;
@@ -752,7 +766,7 @@ static uint8_t nav_step(float *v, float *w)
         p.d_stop = CtrlLink_Param("d_stop", 25.f);
         p.d_slow = CtrlLink_Param("d_slow", 50.f);
         p.side_min = CtrlLink_Param("us_side_min", 15.f);
-        Nav_Init(&nav, wp, n, CtrlLink_Param("v_max", 0.75f), CtrlLink_Param("w_max", 7.6f), &p);
+        Nav_Init(&nav, wp, n, CtrlLink_Param("v_max", 0.75f), CtrlLink_Param("w_max", 3.8f), &p);
         Odom_Reset(&odom);
         nav_on = 1;
     }
@@ -851,18 +865,18 @@ static void control_step(uint32_t k)
     } else if (id_state == 1) {
         id_step();                                        /* prueba de identificación */
     } else if (nav_step(&v, &w)) {
-        drive_vw(v, w);
+        drive_vw(v, turn_dz(w));
     } else if (CtrlLink_RoutineRunning() && CtrlLink_Param("r_safe", 1.f) > 0.5f && front_blocked()) {
         CtrlLink_RoutineUpdate(0, &v, &w);                /* espera sin avanzar el tiempo */
         drive_vw(0.f, 0.f);
     } else if (CtrlLink_RoutineUpdate(TS_MS, &v, &w)) {
-        drive_vw(v, heading_hold(v, w));
+        drive_vw(v, heading_hold(v, turn_dz(w)));
     } else if (ctrl.mode == CTRL_MODE_MANUAL) {
         v = CtrlLink_ManualV();                           /* watchdog de 500 ms */
-        drive_vw(v, heading_hold(v, CtrlLink_ManualW()));
+        drive_vw(v, heading_hold(v, turn_dz(CtrlLink_ManualW())));
     } else if (ctrl.mode == CTRL_MODE_AVOID) {
         avoid_step(&v, &w);
-        drive_vw(v, w);
+        drive_vw(v, turn_dz(w));
     } else {                                              /* AUTOMÁTICO: velocidad de rueda */
         const float maxs = CtrlLink_Param("auto_max_s", 8.f);
         float ref = ctrl.ref;

@@ -155,6 +155,8 @@ class PathFollower:
             v *= max(0.35, (front - p.d_stop) / max(1.0, p.d_slow - p.d_stop))
         ld = max(1e-3, math.hypot(tx - x, ty - y))
         w = v * 2.0 * math.sin(alpha) / ld
+        if abs(alpha) < math.radians(3):            # casi alineado: derecho (sin zigzag por la zona muerta)
+            w = 0.0
         vn, wn = v / self.v_max, w / self.w_max
         if abs(wn) > 1.0:
             vn, wn = vn / abs(wn), math.copysign(1.0, wn)
@@ -168,7 +170,7 @@ class PathFollower:
                 # se topó otra vez con lo mismo al volver: mismo lado, rodeo más abierto
                 self.cur_offset = self.last_offset + p.offset_step
             else:
-                self.side = 1.0 if (l + fl) >= (r + fr) else -1.0
+                self.side = 1.0 if (l + fl) >= (r + fr) - 1.0 else -1.0  # empate (±1 cm): izquierda
                 self.cur_offset = p.offset
             self.last_hit_idx = self.idx
             self.avoids += 1

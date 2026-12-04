@@ -137,6 +137,9 @@ static void pursue(Nav_t *nav, float x, float y, float th, float offset, float l
     }
     float ld = fmaxf(1e-3f, hyp(tx - x, ty - y));
     float w = v * 2.f * sinf(alpha) / ld;
+    /* casi alineado: derecho. Con la zona muerta del giro compensada en la STM32, un w
+     * diminuto se volvería un volantazo y el carro zigzaguearía sobre la línea */
+    if (fabsf(alpha) < DEG2RAD(3.f)) w = 0.f;
     float a = v / nav->v_max, b = w / nav->w_max;
     if (fabsf(b) > 1.f) { a /= fabsf(b); b = copysignf(1.f, b); }
     *vn = a;
@@ -152,7 +155,7 @@ static void start_turn(Nav_t *nav, float th, float fl, float fr, float l, float 
         if (p->reuse_side && nav->avoids && (int)nav->idx - nav->last_hit_idx < 25) {
             nav->cur_offset = nav->last_offset + p->offset_step;   /* lo mismo otra vez */
         } else {
-            nav->side = (l + fl) >= (r + fr) ? 1.f : -1.f;
+            nav->side = (l + fl) >= (r + fr) - 1.f ? 1.f : -1.f;  /* empate (±1 cm): izquierda */
             nav->cur_offset = p->offset;
         }
         nav->last_hit_idx = (int16_t)nav->idx;

@@ -43,7 +43,7 @@
 #define CTRL_LINK_MAX_SEGMENTS 128u       /* 128 x 12 B = 1.5 KB de RAM */
 #endif
 #ifndef CTRL_LINK_MAX_PARAMS
-#define CTRL_LINK_MAX_PARAMS     40u
+#define CTRL_LINK_MAX_PARAMS     56u
 #endif
 #ifndef CTRL_LINK_MAX_PINS
 #define CTRL_LINK_MAX_PINS 16u

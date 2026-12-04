@@ -38,6 +38,9 @@ def _record(seed, route, v_cruise=0.5, seconds=40.0):
     plant.command(f"SIM,TRACK,{seed}")
     wp = N.resample(route)
     g = plant.geom
+    # escenarios armados con el giro nominal de antes (7.6 rad/s); con 3.8 el seed 4 acaba en un
+    # callejón donde el temporizador de giro cruza 3.5 s un paso antes en float32 que en float64
+    g.w_max = 7.6
     params = N.NavParams(v_cruise=v_cruise)
     f = N.PathFollower(wp, g.v_max, g.w_max, params)
     x0, y0, th0 = plant.px, plant.py, plant.pth

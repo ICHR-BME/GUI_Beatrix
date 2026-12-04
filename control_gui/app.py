@@ -135,7 +135,7 @@ class MainWindow(QMainWindow):
         self.config = storage.load_config()
         self.geom = (RobotGeometry.from_dict(self.config["geometry"]) if "geometry" in self.config
                      else RobotGeometry())
-        if (self.geom.v_max, self.geom.w_max) == (0.5, 3.0):  # defaults de v0.2 (antes de saber los 140 RPM)
+        if (self.geom.v_max, self.geom.w_max) in ((0.5, 3.0), (0.75, 7.6)):  # defaults viejos (nominales)
             d = RobotGeometry()
             self.geom.v_max, self.geom.w_max = d.v_max, d.w_max
         if (round(self.geom.wheel_diameter, 4), self.geom.ticks_per_rev) == (0.1041, 1000.0):
@@ -420,7 +420,8 @@ class MainWindow(QMainWindow):
         self.turn.setValue(int(QSettings("Beatrix", "ControlLink").value("turn_pct", 40)))
         self.turn.setFocusPolicy(Qt.NoFocus)
         self.turn.setToolTip("Qué tan fuerte gira con A/D. 100 % = la rueda interior se detiene (pivota y "
-                             "patina); 30–50 % = curvas abiertas, mejor para grabar y en pasto.")
+                             "patina); 30–50 % = curvas abiertas, mejor para grabar y en pasto. Si con poco "
+                             "giro el carro no gira nada, sube w_dz en Parámetros (giro mínimo).")
         self.turn_lbl = QLabel(f"{self.turn.value()} %", objectName="muted")
         self.turn_lbl.setFixedWidth(38)
         self.turn_lbl.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -1390,7 +1391,7 @@ class MainWindow(QMainWindow):
                 # la calibración de la brújula y la geometría viven en la PC: siempre se mandan
                 self.send_paced([f"K,{n},{v:g}\n" for n, v, _ in self.params_tab.params()
                                  if n.startswith(("mag_", "hh_"))
-                                 or n in ("cpr_l", "cpr_r", "wheel_mm", "track_mm")])
+                                 or n in ("cpr_l", "cpr_r", "wheel_mm", "track_mm", "w_dz", "us_side_min")])
             if self.params_tab.log_chk.isChecked():
                 base = self.logger.start()
                 self.log("sys", f"Guardando sesión en {base}_*.csv")

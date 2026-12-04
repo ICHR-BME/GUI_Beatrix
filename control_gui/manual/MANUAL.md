@@ -96,6 +96,8 @@ Escribe la **referencia r** y pulsa **Enviar** (o Enter). *r = 0*, *Invertir* y 
 
 **Ir recto con el giroscopio** (casilla bajo la cruceta, encendida por defecto): si solo avanzas o retrocedes sin girar, la STM32 fija el rumbo en cuanto el robot deja de girar y lo corrige con el yaw del IMU (lazo PI externo, parámetros `hh_kp`, `hh_ki`, `hh_wg`). Al girar con A/D el control es tuyo; al soltar, fija el rumbo nuevo. Funciona igual en Automático y en las rutinas (los tramos sin giro van rectos aunque el terreno empuje). Si el rumbo se aleja más de 30°, lo suelta y avisa: casi siempre es `yaw_sign` al revés (gira el robot a la izquierda con la mano: el yaw debe **subir**).
 
+**Giro y giro mínimo (`w_dz`)**: el deslizador *Giro* solo cambia qué tan fuerte gira con A/D; *Seguir ruta* y *Evasión* calculan su propio giro. Como las ruedas traseras agarran mucho, una diferencia chica entre ruedas no hace girar al carro: la STM32 hace que cualquier giro pedido arranque en `w_dz` (0.25 por defecto) y de ahí crezca. Para ajustarlo: Manual, Giro al 10 %, avanza con W+A y sube `w_dz` de 0.05 en 0.05 hasta que el carro apenas empiece a girar. Si en *Seguir ruta* zigzaguea sobre la línea, bájalo.
+
 | Tecla | Acción |
 |---|---|
 | **W** o **↑** | Adelante |
