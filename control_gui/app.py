@@ -440,6 +440,23 @@ class MainWindow(QMainWindow):
         self.hold_chk.setChecked(self.params_tab.value("hh_on", 1) > 0.5)
         self.hold_chk.toggled.connect(self._set_heading_hold)
         ml.addWidget(self.hold_chk)
+        self.adv_dist = QDoubleSpinBox()
+        self.adv_dist.setRange(0.10, 50.0)
+        self.adv_dist.setDecimals(2)
+        self.adv_dist.setSingleStep(0.10)
+        self.adv_dist.setSuffix(" m")
+        self.adv_dist.setValue(float(QSettings("Beatrix", "ControlLink").value("advance_m", 1.0)))
+        self.adv_dist.setFocusPolicy(Qt.ClickFocus)  # que las flechas sigan manejando el carro
+        self.adv_dist.setToolTip("Distancia a avanzar en línea recta desde donde está el carro")
+        self.adv_dist.lineEdit().returnPressed.connect(self.advance_distance)
+        self.adv_avoid = QCheckBox("Esquivar")
+        self.adv_avoid.setToolTip("Si algo estorba, lo rodea y vuelve a la línea. Apagado: se detiene y "
+                                  "espera mientras haya algo enfrente.")
+        ml.addLayout(row(QLabel("Avanzar", objectName="muted"), self.adv_dist,
+                         button("Ir", "primary", "Avanza esa distancia en línea recta, a la velocidad de "
+                                "arriba, y se detiene (sigue una ruta recta con la odometría)",
+                                slot=self.advance_distance, ico="target"),
+                         self.adv_avoid, spacing=8))
         ml.addWidget(muted(f"W A S D o flechas · Espacio = paro · {key_label('Ctrl+R')} = grabar"))
         self.mode_pages.append(m)
         lay.addWidget(m)
@@ -1108,13 +1125,35 @@ class MainWindow(QMainWindow):
         return N.NavParams(v_cruise=v, d_stop=self.param("d_stop", 25), d_slow=self.param("d_slow", 50),
                            side_min=self.param("us_side_min", 15), lookahead=self.param("nav_ld", 0.7))
 
+    def advance_distance(self) -> None:
+        """Avanza en línea recta `adv_dist` metros: una ruta de dos puntos, seguida por la STM32
+        (o por la PC en el modo demo)."""
+        d = self.adv_dist.value()
+        QSettings("Beatrix", "ControlLink").setValue("advance_m", d)
+        self.adv_dist.clearFocus()
+        v = max(0.15, min(1.0, self.speed.value() / 100.0))
+        # el seguidor da por llegado a goal_tol (8 cm) de la meta: se alarga la línea eso para que
+        # el carro pare en d y no 8 cm antes
+        pts = [(0.0, 0.0), (d + N.NavParams().goal_tol, 0.0)]
+        name = f"Avanzar {d:.2f} m"
+        if self.is_demo():
+            self.start_follow(pts, v, name, avoid=self.adv_avoid.isChecked())
+        else:
+            self.run_follow_onboard(pts, v, name, avoid=self.adv_avoid.isChecked())
+
+    def _overlay_route(self, wp) -> None:
+        """Dibuja la ruta (en el marco del carro al arrancar) sobre el mapa, donde está el carro ahora."""
+        ox, oy, oth = self.robot_tab.pose()
+        c, s = math.cos(oth), math.sin(oth)
+        self.robot_tab.set_overlay([ox + c * x - s * y for x, y in wp], [oy + s * x + c * y for x, y in wp])
+
     def _follow_state_text(self) -> str:
         if self.follower is not None:
             f = self.follower
             return f"{N.STATE_NAME[N.STATE_CODE[f.state]]} · {f.progress * 100:.0f} %"
         return getattr(self, "_onboard_follow_text", "en la STM32")
 
-    def start_follow(self, pts, v: float, name: str) -> None:
+    def start_follow(self, pts, v: float, name: str, avoid: bool | None = None) -> None:
         if not self.is_connected():
             QMessageBox.information(self, "Seguir ruta", "Conéctate primero (o usa el modo Demo).")
             return
@@ -1131,14 +1170,15 @@ class MainWindow(QMainWindow):
         wp = N.resample(pts, 0.05)
         self._us_hist = []
         self.follower = N.PathFollower(wp, self.geom.v_max, self.geom.w_max, self._nav_params(v))
+        self.follow_avoid = self.routines_tab.avoid.isChecked() if avoid is None else avoid
         self.follow_origin = self.robot_tab.pose()
         self.follow_name = name
         self.play_pill.setObjectName("playPill")
         restyle(self.play_pill)
         self.play_pill.setVisible(True)
         self.last_drive = None
-        self.robot_tab.set_overlay([p[0] for p in wp], [p[1] for p in wp])
-        avoid = self.routines_tab.avoid.isChecked()
+        self._overlay_route(wp)
+        avoid = self.follow_avoid
         self.log("sys", f"Siguiendo la ruta de «{name}» {'con' if avoid else 'sin'} evasión ({len(wp)} puntos, "
                         f"v = {v:.2f}, mirando {self.param('nav_ld', 0.7):.2f} m adelante).")
         self._follow_log_open(name)
@@ -1158,7 +1198,7 @@ class MainWindow(QMainWindow):
         rx, ry = c * (x - ox) - s * (y - oy), s * (x - ox) + c * (y - oy)
         d = self._filtered_dists()
         rt = self.routines_tab
-        if not rt.avoid.isChecked():
+        if not getattr(self, "follow_avoid", rt.avoid.isChecked()):
             # sin evasión: solo la línea; si «Esperar si hay obstáculo», se detiene mientras algo
             # siga enfrente (mediana de las últimas lecturas, no una lectura suelta)
             blocked = rt.safe.isChecked() and min(d[0], d[1]) < self.param("d_stop", 25)
@@ -1246,7 +1286,7 @@ class MainWindow(QMainWindow):
         self.last_drive = (0.0, 0.0)
         self.routines_tab.set_progress(0, "Detenido." if user else "Terminado.")
 
-    def run_follow_onboard(self, pts, v: float, name: str) -> None:
+    def run_follow_onboard(self, pts, v: float, name: str, avoid: bool | None = None) -> None:
         if not self.is_connected():
             QMessageBox.information(self, "Seguir ruta", "Conéctate primero.")
             return
@@ -1256,13 +1296,15 @@ class MainWindow(QMainWindow):
         step = max(0.05, length / (N.MAX_ONBOARD_POINTS - 2))
         wp = N.resample(pts, step)
         g = self.geom
+        if avoid is None:
+            avoid = self.routines_tab.avoid.isChecked()
         lines = [P.cmd_mode(P.MODE_MANUAL), P.cmd_path_clear()]
         lines += [P.cmd_path_add(x, y) for x, y in wp]
         for name_, val in (("d_stop", self.param("d_stop", 25)), ("d_slow", self.param("d_slow", 50)),
                            ("mm_tick", g.meters_per_tick * 1000), ("track_mm", g.track * 1000),
                            ("v_max", g.v_max), ("w_max", g.w_max),
                            ("nav_ld", self.param("nav_ld", 0.7)), ("odo_track", g.track_odo * 1000),
-                           ("nav_avoid", 1 if self.routines_tab.avoid.isChecked() else 0),
+                           ("nav_avoid", 1 if avoid else 0),
                            ("r_safe", 1 if self.routines_tab.safe.isChecked() else 0)):
             lines.append(P.cmd_param(name_, val))
         lines.append(P.cmd_path_run(v))
@@ -1273,9 +1315,9 @@ class MainWindow(QMainWindow):
         self.follow_n = len(wp)
         self.follow_name = name
         self._onboard_follow_text = "subiendo la ruta…"
-        self.robot_tab.set_overlay([p[0] for p in wp], [p[1] for p in wp])
+        self._overlay_route(wp)
         self.log("sys", f"Subiendo la ruta de «{name}» a la STM32: {len(wp)} puntos cada {step * 100:.0f} cm "
-                        f"(~{len(lines) * 0.035:.1f} s) y ejecutando con evasión.")
+                        f"(~{len(lines) * 0.035:.1f} s) y ejecutando {'con' if avoid else 'sin'} evasión.")
 
     def upload_routine(self, segs: list[R.Segment], name: str) -> bool:
         if not self.is_connected():
