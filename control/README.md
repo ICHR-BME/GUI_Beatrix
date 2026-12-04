@@ -56,3 +56,11 @@ What the lateral model changed in the controller:
 ## How to change a gain
 
 All gains are parameters: GUI → *Parámetros* → change the value → *Enviar*. Nothing needs to be re-flashed. The defaults are in `control_gui/storage.py` (`DEFAULT_PARAMS`) and, as a fallback, in each `CtrlLink_Param("name", default)` call in `main.c`.
+
+## Figures
+
+MATLAB output of the identification (experimental data in blue, ARX model in red):
+
+| Step | PRBS | Fishhook | Double lane |
+|---|---|---|---|
+| ![](figures/ident_step.png) | ![](figures/ident_prbs.png) | ![](figures/ident_fishhook.png) | ![](figures/ident_doublelane.png) |
