@@ -1129,6 +1129,7 @@ class MainWindow(QMainWindow):
         if self.mode != P.MODE_MANUAL:
             self.set_mode(P.MODE_MANUAL)
         wp = N.resample(pts, 0.05)
+        self._us_hist = []
         self.follower = N.PathFollower(wp, self.geom.v_max, self.geom.w_max, self._nav_params(v))
         self.follow_origin = self.robot_tab.pose()
         self.follow_name = name
@@ -1152,8 +1153,17 @@ class MainWindow(QMainWindow):
         x, y, th = self.robot_tab.pose()
         c, s = math.cos(-oth), math.sin(-oth)
         rx, ry = c * (x - ox) - s * (y - oy), s * (x - ox) + c * (y - oy)
-        order = self.us_order()
-        d = [self.robot_tab.dist[i] if i is not None else float("nan") for i in order]
+        d = self._filtered_dists()
+        rt = self.routines_tab
+        if not rt.avoid.isChecked():
+            # sin evasión: solo la línea; si «Esperar si hay obstáculo», se detiene mientras algo
+            # siga enfrente (mediana de las últimas lecturas, no una lectura suelta)
+            blocked = rt.safe.isChecked() and min(d[0], d[1]) < self.param("d_stop", 25)
+            d = [400.0] * 4
+            if blocked:
+                self.play_pill.setText("Esperando: algo enfrente")
+                self._send_drive(0.0, 0.0, now)
+                return
         v, w = f.step(rx, ry, th - oth, d, 0.05)
         self.routines_tab.set_progress(f.progress, f"PC · {N.STATE_NAME[N.STATE_CODE[f.state]]} · "
                                                    f"{f.progress * 100:.0f} % · {f.avoids} esquives")
@@ -1167,6 +1177,20 @@ class MainWindow(QMainWindow):
             self.stop_follow()
             return
         self._send_drive(v, w, now)
+
+    def _filtered_dists(self) -> list[float]:
+        """FL, FR, L, R en cm con mediana de las últimas 5 lecturas: un eco falso suelto (o un
+        sensor que parpadea) ya no dispara un rodeo. Sin eco / basura (≤ 2 cm) cuenta como libre."""
+        raw = []
+        for i in self.us_order():
+            x = self.robot_tab.dist[i] if i is not None else float("nan")
+            raw.append(x if (x is not None and math.isfinite(x) and x > 2.0) else 400.0)
+        hist = getattr(self, "_us_hist", None)
+        if hist is None or len(hist) and len(hist[-1]) != len(raw):
+            hist = self._us_hist = []
+        hist.append(raw)
+        del hist[:-5]
+        return [sorted(col)[len(col) // 2] for col in zip(*hist)]
 
     def stop_follow(self, user: bool = False) -> None:
         if self.follow_onboard:
@@ -1195,7 +1219,9 @@ class MainWindow(QMainWindow):
         lines += [P.cmd_path_add(x, y) for x, y in wp]
         for name_, val in (("d_stop", self.param("d_stop", 25)), ("d_slow", self.param("d_slow", 50)),
                            ("mm_tick", g.meters_per_tick * 1000), ("track_mm", g.track * 1000),
-                           ("v_max", g.v_max), ("w_max", g.w_max)):
+                           ("v_max", g.v_max), ("w_max", g.w_max),
+                           ("nav_avoid", 1 if self.routines_tab.avoid.isChecked() else 0),
+                           ("r_safe", 1 if self.routines_tab.safe.isChecked() else 0)):
             lines.append(P.cmd_param(name_, val))
         lines.append(P.cmd_path_run(v))
         self.mode = P.MODE_MANUAL

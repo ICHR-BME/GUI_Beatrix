@@ -7,7 +7,7 @@ import shutil
 import time
 
 import pyqtgraph as pg
-from PySide6.QtCore import Qt, QUrl
+from PySide6.QtCore import QSettings, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QAbstractItemView, QCheckBox, QComboBox, QDialog, QDialogButtonBox,
                                QDoubleSpinBox, QFileDialog, QPlainTextEdit,
@@ -202,6 +202,14 @@ class RoutinesTab(QWidget):
         o2.setSpacing(14)
         o2.addWidget(self.show_on_map)
         o2.addWidget(self.safe)
+        self.avoid = QCheckBox("Esquivar obstáculos")
+        self.avoid.setChecked(QSettings("Beatrix", "ControlLink").value("follow_avoid", "false") == "true")
+        self.avoid.setToolTip("Seguir ruta: rodear lo que vean los ultrasónicos. Apagado, ignora los "
+                              "sensores y solo sigue la línea (con «Esperar si hay obstáculo» se detiene "
+                              "si algo se queda enfrente). Apágalo si los sensores marcan cosas que no hay.")
+        self.avoid.toggled.connect(lambda on: QSettings("Beatrix", "ControlLink").setValue(
+            "follow_avoid", "true" if on else "false"))
+        o2.addWidget(self.avoid)
         o2.addStretch(1)
         rl.addLayout(o2)
 
@@ -558,7 +566,7 @@ class RoutinesTab(QWidget):
                                   "estorba, lo rodea y regresa a la ruta. Repeticiones no aplica.")
         else:
             self.how_hint.setText("Repite v, w y tiempos tal cual se grabaron.")
-        self.safe.setEnabled(i == 0)
+        self.avoid.setEnabled(i == 1)
         self.loops.setEnabled(i == 0)
         # "Correr en STM32" sube la ruta y la arranca en un paso; "Subir" solo aplica a la rutina por tiempo
         self.upload_btn.setEnabled(i == 0)

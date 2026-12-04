@@ -777,6 +777,17 @@ static uint8_t nav_step(float *v, float *w)
     static uint16_t last_idx = 0xFFFF, k = 0;
     float d[4];
     dist_flfrlr(d);
+    if (CtrlLink_Param("nav_avoid", 0.f) < 0.5f) {
+        /* sin evasión: solo la línea. Con r_safe, espera mientras algo siga enfrente
+         * (150 ms seguidos, no una lectura suelta) */
+        static uint8_t blk = 0;
+        blk = front_blocked() ? (blk < 255u ? blk + 1u : blk) : 0u;
+        if (CtrlLink_Param("r_safe", 1.f) > 0.5f && blk >= 15u) {
+            *v = *w = 0.f;
+            return 1;
+        }
+        d[0] = d[1] = d[2] = d[3] = 400.f;
+    }
     NavState_t st = Nav_Step(&nav, odom.x, odom.y, odom.th, d, TS_MS / 1000.f, v, w);
     k++;
     if (st != last || (nav.idx != last_idx && k >= 20)) {
