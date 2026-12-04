@@ -289,6 +289,9 @@ class RoutinesTab(QWidget):
             self.notes.setText(r.notes)
             for s in r.segments:
                 self._append_row(s)
+            if is_map_route(r):
+                # sus segmentos son solo una aproximación: por tiempo nunca da las vueltas
+                self._how_changed(1)
         self._loading = False
         self.dirty = False
         self.save_btn.setEnabled(False)
@@ -580,7 +583,22 @@ class RoutinesTab(QWidget):
             return None
         return segs
 
+    def _map_by_time_ok(self) -> bool:
+        if not (self.current and is_map_route(self.current)) or self.follow_mode():
+            return True
+        r = QMessageBox.question(
+            self, "Ruta del mapa",
+            "Esta ruta viene del mapa. «Por tiempo» solo repite avanzar y girar a ciegas, con tiempos "
+            "calculados: el carro no sabe dónde está y casi nunca da las vueltas donde van.\n\n"
+            "¿Cambiar a «Seguir ruta + evasión»?",
+            QMessageBox.Yes | QMessageBox.No | QMessageBox.Cancel, QMessageBox.Yes)
+        if r == QMessageBox.Yes:
+            self._how_changed(1)
+        return r != QMessageBox.Cancel
+
     def play(self) -> None:
+        if not self._map_by_time_ok():
+            return
         if self.follow_mode():
             pts = self.route_points()
             if not pts:
@@ -607,6 +625,8 @@ class RoutinesTab(QWidget):
         return self.ctx.upload_routine(base, self.current.name)
 
     def run_onboard(self) -> None:
+        if not self._map_by_time_ok():
+            return
         if self.follow_mode():
             pts = self.route_points()
             if not pts:
@@ -630,6 +650,11 @@ class RoutinesTab(QWidget):
         self.rec_btn.setIcon(icon("stop" if on else "rec", T.BG_BASE if on else T.ERR))
         self.rec_btn.setChecked(on)
 
+
+
+def is_map_route(r: R.Routine) -> bool:
+    """Rutas hechas con «Ruta desde mapa»: traen la ruta pero no encoders grabados."""
+    return bool(r.path) and not r.encoders and all(len(p) >= 4 and p[3] == 0.0 for p in r.path[:50])
 
 
 class MapRouteDialog(QDialog):

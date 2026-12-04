@@ -138,6 +138,8 @@ class MainWindow(QMainWindow):
         if (self.geom.v_max, self.geom.w_max) in ((0.5, 3.0), (0.75, 7.6)):  # defaults viejos (nominales)
             d = RobotGeometry()
             self.geom.v_max, self.geom.w_max = d.v_max, d.w_max
+        if self.geom.w_max in (3.0, 7.6):   # nominal sin patinar: el fishhook midió 3.8 rad/s
+            self.geom.w_max = RobotGeometry().w_max
         if (round(self.geom.wheel_diameter, 4), self.geom.ticks_per_rev) == (0.1041, 1000.0):
             d = RobotGeometry()                                # defaults previos al firmware real
             self.geom.wheel_diameter, self.geom.ticks_per_rev = d.wheel_diameter, d.ticks_per_rev
@@ -1139,6 +1141,13 @@ class MainWindow(QMainWindow):
 
     def _follow_tick(self, now: float) -> None:
         f = self.follower
+        tt = self.robot_tab._tel_times
+        if not self.is_demo() and (not tt or now - tt[-1] > 0.6):
+            # sin telemetría la pose se congela: el follower creería seguir en el mismo punto y
+            # mandaría «derecho» para siempre
+            self.log("err", "Seguir ruta detenido: dejó de llegar telemetría (TEL) y no se sabe dónde está el carro.")
+            self.stop_follow()
+            return
         ox, oy, oth = self.follow_origin
         x, y, th = self.robot_tab.pose()
         c, s = math.cos(-oth), math.sin(-oth)

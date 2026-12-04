@@ -451,3 +451,15 @@ def test_follower_turns_with_phantom_side_reading():
     assert abs(x - 3.0) < 0.3 and y < -2.5          # dobló a la derecha y llegó
     x0, y0 = run(0.0)                               # sin el filtro (comportamiento anterior)
     assert y0 > -0.5                                # se seguía derecho
+
+
+def test_map_route_detected_and_not_recorded():
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from control_gui import maproute as MR
+    from control_gui.ui_routines import is_map_route
+    mr = MR.from_legs([(3.0, 0.0), (2.0, -90.0)])
+    r = MR.to_routine("pista", mr, 0.7, 3.8)
+    assert is_map_route(r)
+    rec = R.Routine(name="grabada", path=[[0, 0, 0, 0], [0.1, 0.05, 0, 0.01]], encoders=[[0, 0, 0]])
+    assert not is_map_route(rec)
+    assert not is_map_route(R.Routine(name="vacía"))
