@@ -156,10 +156,10 @@ El mapa de pines completo está en [`firmware/stm32/PINOUT.md`](firmware/stm32/P
 - [ ] Confirmar qué encoder es cuál: `PWM_challenge.ioc` pone el derecho en PA6/PA7 y el izquierdo en PA8/PA9, al revés de lo que usa Beatrix.
 - [ ] Modelo del **IMU** (giroscopio + magnetómetro).
 - [x] **Cuentas por vuelta** medidas (`cpr_l` 493.87, `cpr_r` 493.69) y giro real 3.8 rad/s (prueba fishhook).
-- [x] Probado en el **robot real**: vuelta completa de ~145 m corrida en la STM32, a ~1.6 m del inicio (≈ 1.1 %). Las pistas están en [`tracks/`](tracks/README.md).
+- [x] Probado en el **robot real**: vuelta completa de 143.8 m (pista **Track3.1**, la correcta) corrida en la STM32, a ~1.6 m del inicio (≈ 1.1 %). Las pistas están en [`tracks/`](tracks/README.md).
 - [ ] Calibrar la brújula en la pista y una corrección de escala del giroscopio para bajar el error de cierre.
 
-**Por tiempo** las rutinas se repiten en lazo abierto. **Seguir ruta + evasión** corrige con la odometría, así que su precisión depende de los encoders (y del IMU para el ángulo). En el simulador, con pistas aleatorias, llega a la meta en ~3 de cada 4 corridas; las demás terminan bloqueadas en pasos angostos. En el robot real ya cierra una vuelta de ~145 m (ver [`tracks/`](tracks/README.md)).
+**Por tiempo** las rutinas se repiten en lazo abierto. **Seguir ruta + evasión** corrige con la odometría, así que su precisión depende de los encoders (y del IMU para el ángulo). En el simulador, con pistas aleatorias, llega a la meta en ~3 de cada 4 corridas; las demás terminan bloqueadas en pasos angostos. En el robot real ya cierra una vuelta de 143.8 m con Track3.1 (ver [`tracks/`](tracks/README.md)).
 
 ## Protocolo
 
