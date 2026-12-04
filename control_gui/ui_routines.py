@@ -437,7 +437,9 @@ class RoutinesTab(QWidget):
                                        for a, b in zip(corners, corners[1:])) < 0.05:
                 QMessageBox.information(self, "Copiar y editar", "Esta rutina no recorre nada que se pueda editar.")
                 return
-            src = {"mode": 1, "text": MR.legs_text(corners)}
+            src = self._coords_source(cur, corners)
+            if src is None:
+                return
         dlg = MapRouteDialog(self, self.ctx.geom, source=src, name=f"{cur.name} (copia)",
                              title=f"Copiar y editar «{cur.name}»")
         if dlg.exec() and dlg.route is not None:
@@ -448,6 +450,41 @@ class RoutinesTab(QWidget):
             self.add_recorded(r)
             self._how_changed(1)
             self.ctx.log("sys", f"Copia «{r.name}» creada a partir de «{cur.name}»: {r.notes}")
+
+    def _coords_source(self, cur: R.Routine, corners) -> dict | None:
+        """Rutas sin lo escrito guardado (las viejas o las grabadas): se vuelven coordenadas de
+        Google Maps. Falta saber dónde está la salida y, si no viene en las notas, hacia dónde mira."""
+        from . import maproute as MR
+        st = QSettings("Beatrix", "ControlLink")
+        txt, ok = QInputDialog.getText(
+            self, "Copiar y editar",
+            f"«{cur.name}» no guardó sus coordenadas. Pega la salida (X) como la copia Google Maps\n"
+            "(vista satélite → clic derecho en el punto → clic en los números):",
+            text=str(st.value("map_start", "")))
+        if not ok:
+            return None
+        try:
+            (lat0, lon0), = MR.parse_lines(txt)
+            if not (-90 <= lat0 <= 90 and -180 <= lon0 <= 180):
+                raise ValueError
+        except ValueError:
+            QMessageBox.warning(self, "Copiar y editar", "Eso no parece una coordenada: «lat, lon», p. ej. 25.6509239, -100.2889544.")
+            return None
+        st.setValue("map_start", f"{lat0:.7f}, {lon0:.7f}")
+        head = MR.heading_from_notes(cur.notes)
+        if head is None:
+            head, ok = QInputDialog.getDouble(self, "Copiar y editar",
+                                              "¿Hacia dónde mira el robot al arrancar? (° desde el norte, horario: "
+                                              "0 norte, 90 este, 180 sur, 270 oeste)", 0.0, 0.0, 359.9, 1)
+            if not ok:
+                return None
+        pts = list(corners)
+        closed = len(pts) > 2 and math.hypot(pts[-1][0] - pts[0][0], pts[-1][1] - pts[0][1]) < 0.3
+        if closed:
+            pts = pts[:-1]                      # «Cerrar la vuelta» agrega el regreso
+        straight = abs(math.atan2(pts[1][1], pts[1][0])) < math.radians(1)
+        return {"mode": 0, "text": MR.coords_text(MR.to_coordinates(pts, lat0, lon0, head)),
+                "head_mode": 0 if straight else 1, "head": round(head % 360, 1), "close_loop": closed}
 
     def add_recorded(self, r: R.Routine) -> None:
         R.save(r, storage.routines_dir())

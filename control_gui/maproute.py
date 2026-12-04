@@ -85,6 +85,31 @@ def from_coordinates(coords: list[tuple[float, float]], heading_deg: float | Non
     return MapRoute(xy, _legs(xy), heading_deg)
 
 
+def to_coordinates(points: list[tuple[float, float]], lat0: float, lon0: float,
+                   heading_deg: float) -> list[tuple[float, float]]:
+    """Inverso de from_coordinates: puntos del marco del robot → (lat, lon), con la salida en
+    (lat0, lon0) y el robot mirando a heading_deg (° desde el norte, horario)."""
+    psi = math.radians(heading_deg)
+    k = math.pi / 180.0 * EARTH_R
+    out = []
+    for x, y in points:
+        e = x * math.sin(psi) - y * math.cos(psi)
+        n = x * math.cos(psi) + y * math.sin(psi)
+        out.append((lat0 + n / k, lon0 + e / (k * math.cos(math.radians(lat0)))))
+    return out
+
+
+def coords_text(coords: list[tuple[float, float]]) -> str:
+    lines = ["# lat, lon como en Google Maps. Salida (X) primero, luego cada punto en orden."]
+    lines += [f"{lat:.7f}, {lon:.7f}" for lat, lon in coords]
+    return "\n".join(lines) + "\n"
+
+
+def heading_from_notes(notes: str) -> float | None:
+    m = re.search(r"Rumbo inicial\s+(" + _NUM + r")\s*°", notes or "")
+    return float(m.group(1)) if m else None
+
+
 def from_legs(legs: list[tuple[float, float]]) -> MapRoute:
     """legs: (distancia m, giro ° DESPUÉS del tramo, + izquierda)."""
     if not legs:
